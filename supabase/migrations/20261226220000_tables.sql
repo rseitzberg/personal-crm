@@ -277,7 +277,7 @@ create table crm.activities (
   id uuid primary key default gen_random_uuid(),
   seq bigint generated always as identity unique,
   kind text not null check (kind in ('created', 'updated', 'stage_changed', 'archived', 'restored', 'merged',
-    'linked', 'unlinked', 'note', 'call', 'email', 'meeting', 'broadcast', 'task_created', 'task_completed')),
+    'linked', 'unlinked', 'note', 'call', 'email', 'meeting', 'broadcast', 'task_created', 'task_completed', 'imported')),
   at timestamptz not null default now(),
   title text, body text,
   data jsonb not null default '{}',
@@ -301,6 +301,39 @@ begin
   raise exception 'history_is_permanent: timeline entries cannot be changed or removed';
 end $$;
 create trigger keep_history before update or delete on crm.activities for each row execute function crm.keep_history();
+
+-- ---------------------------------------------------------------- segments and imports
+-- An active segment is a filter, worked out each time it is read. A static one is a list of records.
+create table crm.segments (
+  id uuid primary key default gen_random_uuid(),
+  object text not null check (object in ('contact', 'company', 'deal')),
+  name text not null check (btrim(name) <> ''),
+  kind text not null check (kind in ('active', 'static')),
+  filter jsonb,
+  created_by text not null default 'system',
+  created_at timestamptz not null default now(),
+  archived_at timestamptz,
+  constraint active_has_filter check (kind = 'static' or filter is not null)
+);
+create unique index segments_name on crm.segments (object, lower(name)) where archived_at is null;
+create table crm.segment_members (
+  id uuid primary key default gen_random_uuid(),
+  segment_id uuid not null references crm.segments(id),
+  record_id uuid not null,
+  added_at timestamptz not null default now(),
+  unique (segment_id, record_id)
+);
+create index on crm.segment_members (record_id);
+
+-- One row per import that was saved. The change it belongs to holds the rows and can be undone.
+create table crm.imports (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  change_id uuid not null references crm.changes(id) deferrable initially deferred,
+  columns jsonb not null, map jsonb not null, summary jsonb not null,
+  created_by text not null,
+  created_at timestamptz not null default now()
+);
 
 -- ---------------------------------------------------------------- the owner's own screen setup
 create table crm.views (

@@ -1,17 +1,17 @@
 // The bots' door over HTTP: MCP at /mcp, plain JSON at /v1/<action>. It holds no secret and
 // makes no decision; it passes the bot's key to crm_api.bot and hands back the answer.
-import { TOOLS } from './tools.ts';
+import { TOOLS, importArgs } from './tools.ts';
 
 type Json = Record<string, any>;
 export type Db = (key: string, action: string, args: Json) => Promise<{ data?: any; error?: string }>;
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
-const MAX = 2_000_000;
+const MAX = 10_000_000;
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers } });
 const statusOf = (e: string) => (/^bad_key/.test(e) ? 401 : /^(read_only)/.test(e) ? 403 : /^(not_found|unknown_action)/.test(e) ? 404 : /^internal/.test(e) ? 500 : 400);
 
 // Friendlier paths from the specification.
-const ALIAS: Record<string, string> = { 'dashboard/summary': 'dashboard', 'reports/query': 'report' };
+const ALIAS: Record<string, string> = { 'dashboard/summary': 'dashboard', 'reports/query': 'report', 'segments/preview': 'segment_preview' };
 
 export async function handle(req: Request, db: Db): Promise<Response> {
   const path = new URL(req.url).pathname.replace(/^.*?\/crm(?=\/|$)/, '').replace(/\/+$/, '');
@@ -30,7 +30,7 @@ export async function handle(req: Request, db: Db): Promise<Response> {
   if (!m) return json({ error: 'not_found: use /mcp or /v1/<action>' }, 404);
   const args = req.method === 'GET' ? Object.fromEntries(new URL(req.url).searchParams) : body;
   if (Array.isArray(args)) return json({ error: 'bad_json' }, 400);
-  const r = await db(key, ALIAS[m[1]] ?? m[1], args);
+  const r = await db(key, ...(m[1] === 'import' ? importArgs(args) : [ALIAS[m[1]] ?? m[1], args] as [string, Json]));
   return r.error ? json({ error: r.error }, statusOf(r.error)) : json(r.data);
 }
 

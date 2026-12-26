@@ -1,3 +1,5 @@
+import { toTable } from './csv.ts';
+
 // What a bot can ask for. Every tool ends in crm_api.bot, which decides what is allowed.
 type Json = Record<string, any>;
 export type Tool = { name: string; description: string; inputSchema: Json; run: (a: Json) => [action: string, args: Json]; shape?: (r: any, a: Json) => any };
@@ -5,7 +7,7 @@ export type Tool = { name: string; description: string; inputSchema: Json; run: 
 const str = (description: string) => ({ type: 'string', description });
 const object = (list = ['contact', 'company', 'deal', 'task']) => ({ type: 'string', enum: list });
 const schema = (properties: Json, required: string[] = []) => ({ type: 'object', properties, required });
-const FILTER = 'Filter: {"and":[...]}, {"or":[...]}, {"not":f}, {"field":key,"op":op,"value":v} or {"linked":"company","id":id} / {"linked":"company","where":f}. ' +
+const FILTER = 'Filter: {"and":[...]}, {"or":[...]}, {"not":f}, {"field":key,"op":op,"value":v} or {"linked":"company","id":id} / {"linked":"company","where":f} or {"segment":id or name}. ' +
   'op: eq, neq, contains, not_contains, starts, gt, gte, lt, lte, in, empty, not_empty; for dates also today, past, future, within_last_days, within_next_days, older_than_days. ' +
   'Besides the fields in crm_schema you can use created_at, updated_at, created_by and last_activity_at.';
 const id = 'crm id (uuid)';
@@ -18,7 +20,8 @@ export const OPS = `Operations, run in order, all or nothing:
 - {"op":"complete_task","id":...,"outcome":"reached"|"voicemail"|"no_answer"|"wrong_number","text":...,"next_step":...,"next_date":...}
 - {"op":"create_field","object":...,"label":...,"type":"text"|"longtext"|"number"|"currency"|"date"|"enum"|"boolean"|"email"|"phone"|"url","options":["A","B"]}; {"op":"update_field","object":...,"key":...,"label":...,"options":[...]}
 - {"op":"create_pipeline","name":...,"stages":["New","Talking","Won","Lost"]}; {"op":"update_pipeline","id":...,"name":...,"stage_order":[ids]}; {"op":"create_stage","pipeline_id":...,"name":...}; {"op":"update_stage","id":...,"name":...}
-- {"op":"merge","object":...,"keep":id,"lose":id}; {"op":"archive"|"restore","object":...,"id":...}; {"op":"retract","id":activity id}; {"op":"archive_field"|"archive_stage"|"archive_pipeline",...}
+- {"op":"create_segment","name":...,"object":"contact"|"company"|"deal","filter":f} keeps itself up to date (filter as in crm_list); with "kind":"static" it keeps today's matches, or the ids in "records". {"op":"update_segment","id":...,"name":...,"filter":f}; {"op":"segment_add"|"segment_remove","id":...,"records":[ids]} for static ones
+- {"op":"merge","object":...,"keep":id,"lose":id}; {"op":"archive"|"restore","object":...,"id":...}; {"op":"retract","id":activity id}; {"op":"archive_field"|"archive_stage"|"archive_pipeline"|"archive_segment",...}
 Use "$name" as an id to point at an earlier step's "ref". Tasks take contact_id, company_id and deal_id, plus reasoning (why) and suggested_script (talking points). Deals take stage_id as an id or a stage name.`;
 
 const split = (name = '') => { const p = name.trim().split(/\s+/); return p.length > 1 ? { first_name: p.slice(0, -1).join(' '), last_name: p.at(-1) } : { first_name: p[0] || undefined }; };
@@ -34,6 +37,10 @@ function planCall(a: Json): [string, Json] {
     title: `Call ${a.person?.name ?? a.company.name}`, task_type: 'call', due_at: a.due, reasoning: a.reason, suggested_script: a.script, source_ref: a.source_ref,
     contact_id: a.person && '$person', company_id: a.company?.name && '$company' }) });
   return ['submit', drop({ ops, source_ref: a.source_ref, asked_by: a.asked_by, reason: a.reason })];
+}
+export function importArgs(a: Json): [string, Json] {
+  const { reason, asked_by, source_ref, dry_run, csv, columns, rows, ...rest } = a;
+  return ['submit', drop({ reason: reason ?? 'Import', asked_by, source_ref, dry_run, ops: [drop({ ...rest, op: 'import', ...toTable({ csv, columns, rows }) })] })];
 }
 // Names the ids a planned call ended up with.
 function callIds(r: any) {
@@ -61,6 +68,13 @@ export const TOOLS: Tool[] = [
   { name: 'crm_report', description: 'One report. metric: pipeline_value, conversion, velocity, task_completion or activity.', inputSchema: schema({ metric: { type: 'string', enum: ['pipeline_value', 'conversion', 'velocity', 'task_completion', 'activity'] }, days: { type: 'integer' }, pipeline_id: str(id) }, ['metric']), run: (a) => ['report', a] },
   { name: 'crm_board', description: 'A pipeline with its stages, counts, totals and deals.', inputSchema: schema({ pipeline_id: str(id), filter: { type: 'object' }, q: str('Words to look for') }), run: (a) => ['board', a] },
   { name: 'crm_duplicates', description: 'Pairs that look like the same person or company. Look at both before you propose a merge.', inputSchema: schema({}), run: () => ['duplicates', {}] },
+  { name: 'crm_import', description: 'Import many contacts, companies, or both from one table. Finds who is already here (contacts by email, then phone; companies by domain, then phone, then name), updates them, adds the rest, and links each person to their company. Use dry_run first to see the totals. A large import waits for the owner.',
+    inputSchema: schema({ name: str('What to call this import'), csv: str('CSV text with a heading row'), rows: { type: 'array', items: {}, description: 'or rows: objects {heading: value}, or lists of values together with columns' }, columns: { type: 'array', items: { type: 'string' } },
+      map: { type: 'object', description: '{heading: "contact.<field>" or "company.<field>" or null}. Also contact.full_name and contact.note. Left out, headings are matched for you.' },
+      keep: { description: 'Fields whose existing value must not be overwritten, such as ["contact.phone"], or true for all' }, update_existing: { type: 'boolean', description: 'false leaves records that are already here alone' },
+      segment: str('Also save the people (or companies) as a static segment with this name'), dry_run: { type: 'boolean' }, reason: str('Why. The owner reads this.'), asked_by: str('Who you are'), source_ref: str('Your own reference, so that a repeat is not imported twice') }, ['reason']), run: importArgs },
+  { name: 'crm_segments', description: 'Saved groups of records with how many are in each. List the members with crm_list and the filter {"segment": id}. Make or change them with crm_submit.', inputSchema: schema({ object: object(['contact', 'company', 'deal']) }), run: (a) => ['segments', a] },
+  { name: 'crm_segment_preview', description: 'How many records a filter matches, with ten examples, before you save it as a segment.', inputSchema: schema({ object: object(['contact', 'company', 'deal']), filter: { type: 'object' } }, ['object', 'filter']), run: (a) => ['segment_preview', a] },
   // The names Quorumplane's contract uses.
   { name: 'crm_plan_call', description: 'Queue a call for the owner, with the company and/or person it is with. Finds or adds them, links them, and makes the task.',
     inputSchema: schema({ source_ref: str('qp:task:<id>, or qp:task:<id>#2 for a second call from one task'), company: { type: 'object', description: '{name, website, phone}' }, person: { type: 'object', description: '{name, role, phone, email}' },

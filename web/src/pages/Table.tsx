@@ -4,6 +4,7 @@ import { type Json, type Obj, manage } from '../api';
 import { type Field, NAME, PLURAL, go, hrefOf, useDebounced, useRead } from '../lib';
 import { CreatePanel, Empty, Input, Panel, Problem, Value, outgoing, useApp } from '../ui';
 import { FilterBuilder, type Group, countRules, filterFields, toFilter } from './Filter';
+import { SegmentPanel } from './Segments';
 import { Pages } from './Tasks';
 
 type Sort = { field: string; dir: 'asc' | 'desc' };
@@ -16,11 +17,11 @@ const none = (): Group => ({ all: true, rules: [] });
 
 export function TablePage({ object, query, views }: { object: Obj; query: URLSearchParams; views: Json[] }) {
   const { schema, save, attempt } = useApp(), view = views.find((v) => v.id === query.get('view')), base: Def = { columns: COLUMNS[object], frozen: 1, sort: [], group: none() };
-  const linked = query.get('linked'), start: Def = { ...base, ...(view?.definition.screen ?? {}), ...(linked && { group: { all: true, rules: [{ field: `linked:${linked}`, op: 'eq', value: query.get('id'), title: 'the record you came from' }] } }) };
+  const seg = schema.segments.find((s) => s.id === query.get('segment')), linked = query.get('linked'), start: Def = { ...base, ...(view?.definition.screen ?? {}), ...(linked && { group: { all: true, rules: [{ field: `linked:${linked}`, op: 'eq', value: query.get('id'), title: 'the record you came from' }] } }) };
   const [def, setDef] = useState<Def | null>(null), d = def ?? start, [q, setQ] = useState(''), dq = useDebounced(q), [offset, setOffset] = useState(0);
-  const [panel, setPanel] = useState<'filter' | 'columns' | 'save' | 'new' | null>(null), [edit, setEdit] = useState<{ id: string; key: string; v: any } | null>(null), [picked, setPicked] = useState<string[]>([]);
+  const [panel, setPanel] = useState<'filter' | 'columns' | 'save' | 'new' | 'segment' | null>(null), [edit, setEdit] = useState<{ id: string; key: string; v: any } | null>(null), [picked, setPicked] = useState<string[]>([]);
   const change = (n: Partial<Def>) => { setDef({ ...d, ...n }); setOffset(0); };
-  const sort = d.sort, filter = toFilter(d.group), { data, error } = useRead('list', { object, q: dq, filter, sort, limit: 50, offset });
+  const sort = d.sort, own = toFilter(d.group), filter = seg ? { and: [{ segment: seg.id }, own] } : own, { data, error } = useRead('list', { object, q: dq, filter, sort, limit: 50, offset });
   const extras: Record<string, Field> = Object.fromEntries([['company', 'Company'], ['contact', 'Contact'], ['contacts', 'Contacts'], ['deals', 'Open deals']].map(([key, label]) => [key, { key, label, type: 'extra', options: [], standard: true, read_only: true }]));
   const all = [...schema.fields[object], ...filterFields(object, []).filter((f) => f.type !== 'linked').map((f) => ({ ...f, read_only: true })), ...(object === 'company' ? [extras.contacts, extras.deals] : object === 'deal' ? [extras.company, extras.contact] : [extras.company])];
   const cols = d.columns.map((k) => all.find((f) => f.key === k)).filter(Boolean) as Field[], titleKey = object === 'contact' ? 'first_name' : 'name', n = countRules(d.group);
@@ -40,14 +41,17 @@ export function TablePage({ object, query, views }: { object: Obj; query: URLSea
   const title = PLURAL[object][0].toUpperCase() + PLURAL[object].slice(1);
   return (
     <>
-      <header className="page"><h1>{title}</h1>{object === 'deal' && <a className="button" href="#/deals">Board</a>}<button className="main" onClick={() => setPanel('new')}>New {NAME[object].toLowerCase()}</button></header>
-      <div className="tabs" role="group" aria-label="Saved views"><button aria-pressed={!view} onClick={() => { setDef(null); go(`#/${PLURAL[object]}${object === 'deal' ? '?as=table' : ''}`); }}>All {PLURAL[object]}</button>
+      <header className="page"><h1>{seg?.name ?? title}</h1>{object === 'deal' && <a className="button" href="#/deals">Board</a>}<button className="main" onClick={() => setPanel('new')}>New {NAME[object].toLowerCase()}</button></header>
+      {seg && <p className="crumb"><a href="#/segments">Segments</a> · {seg.kind === 'active' ? 'updates itself from its rules' : 'a fixed list you add to by hand'}</p>}
+      <div className="tabs" role="group" aria-label="Saved views"><button aria-pressed={!view && !seg} onClick={() => { setDef(null); go(`#/${PLURAL[object]}${object === 'deal' ? '?as=table' : ''}`); }}>All {PLURAL[object]}</button>
         {views.map((v) => <button key={v.id} aria-pressed={v.id === view?.id} onClick={() => go(`#/${PLURAL[object]}?view=${v.id}`)}>{v.name}</button>)}</div>
       <div className="tools">
         <input type="search" placeholder={`Search ${PLURAL[object]}`} aria-label={`Search ${PLURAL[object]}`} value={q} onChange={(e) => { setQ(e.target.value); setOffset(0); }} />
         <button aria-expanded={panel === 'filter'} onClick={() => setPanel(panel === 'filter' ? null : 'filter')}>Filter{n > 0 && ` (${n})`}</button>
         <button onClick={() => setPanel('columns')}>Columns</button><button onClick={() => setPanel('save')}>Save view</button>
         {view && <button onClick={() => void attempt(togglePin(view), view.pinned ? 'Unpinned' : 'Pinned to the menu')}>{view.pinned ? 'Unpin' : 'Pin'}</button>}
+        {picked.length > 0 && object !== 'task' && <select aria-label="Add to segment" value="" onChange={async (e) => { const to = e.target.value; if (to === 'new') setPanel('segment'); else if (await save([{ op: 'segment_add', id: to, records: picked }], `Added to ${e.target.selectedOptions[0].text}`)) setPicked([]); }}><option value="">Add {picked.length} to a segment</option>{schema.segments.filter((s) => s.object === object && s.kind === 'static').map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}<option value="new">New segment…</option></select>}
+        {picked.length > 0 && seg?.kind === 'static' && <button onClick={async () => { if (await save([{ op: 'segment_remove', id: seg.id, records: picked }], `Taken out of ${seg.name}`)) setPicked([]); }}>Take {picked.length} out</button>}
         {picked.length > 0 && <button onClick={async () => { if (await save(picked.map((id) => ({ op: 'archive', object, id })), `${picked.length} archived`)) setPicked([]); }}>Archive {picked.length}</button>}
       </div>
       {panel === 'filter' && <FilterBuilder object={object} group={d.group} set={(group) => change({ group })} />}
@@ -68,6 +72,7 @@ export function TablePage({ object, query, views }: { object: Obj; query: URLSea
       </table></div>}
       {data && !data.total && <Empty>{n || dq ? 'Nothing matches.' : `No ${PLURAL[object]} yet.`}</Empty>}
       {data && <Pages total={data.total} offset={offset} size={50} set={setOffset} />}
+      {panel === 'segment' && <SegmentPanel start={{ object, kind: 'static', records: picked }} onClose={() => setPanel(null)} onDone={() => setPicked([])} />}
       {panel === 'new' && <CreatePanel object={object} onClose={() => setPanel(null)} onDone={(id) => go(hrefOf(object, id))} />}
       {panel === 'columns' && <Panel title="Columns" onClose={() => setPanel(null)}>
         <label className="check"><input type="checkbox" checked={!!d.frozen} onChange={(e) => change({ frozen: e.target.checked ? 1 : 0 })} /> Keep the name in sight when scrolling sideways</label>

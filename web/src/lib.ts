@@ -3,7 +3,7 @@ import { type Json, type Obj, explain, getVersion, onChange, read } from './api'
 
 export type Field = { key: string; label: string; type: string; options: { value: string; label: string }[]; standard: boolean; read_only: boolean };
 export type Stage = { id: string; name: string; kind: 'open' | 'won' | 'lost' };
-export type Schema = { fields: Record<Obj, Field[]>; pipelines: { id: string; name: string; stages: Stage[] }[]; owners: { id: string; name: string }[]; timezone: string; currency: string; approval: Json; bulk_limit: number };
+export type Schema = { fields: Record<Obj, Field[]>; segments: { id: string; name: string; object: Obj; kind: 'active' | 'static' }[]; pipelines: { id: string; name: string; stages: Stage[] }[]; owners: { id: string; name: string }[]; timezone: string; currency: string; approval: Json; bulk_limit: number };
 
 export const PLURAL: Record<Obj, string> = { contact: 'contacts', company: 'companies', deal: 'deals', task: 'tasks' };
 export const NAME: Record<Obj, string> = { contact: 'Contact', company: 'Company', deal: 'Deal', task: 'Task' };
