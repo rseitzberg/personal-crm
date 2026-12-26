@@ -1,0 +1,76 @@
+// What a bot can ask for. Every tool ends in crm_api.bot, which decides what is allowed.
+type Json = Record<string, any>;
+export type Tool = { name: string; description: string; inputSchema: Json; run: (a: Json) => [action: string, args: Json]; shape?: (r: any, a: Json) => any };
+
+const str = (description: string) => ({ type: 'string', description });
+const object = (list = ['contact', 'company', 'deal', 'task']) => ({ type: 'string', enum: list });
+const schema = (properties: Json, required: string[] = []) => ({ type: 'object', properties, required });
+const FILTER = 'Filter: {"and":[...]}, {"or":[...]}, {"not":f}, {"field":key,"op":op,"value":v} or {"linked":"company","id":id} / {"linked":"company","where":f}. ' +
+  'op: eq, neq, contains, not_contains, starts, gt, gte, lt, lte, in, empty, not_empty; for dates also today, past, future, within_last_days, within_next_days, older_than_days. ' +
+  'Besides the fields in crm_schema you can use created_at, updated_at, created_by and last_activity_at.';
+const id = 'crm id (uuid)';
+
+export const OPS = `Operations, run in order, all or nothing:
+- {"op":"create"|"upsert","object":"contact"|"company"|"deal"|"task","values":{field:value},"ref":"name"}. upsert finds a contact by email, then phone, and a company by domain, then phone, then name, and updates it; otherwise it creates. "keep_existing":true only fills empty fields. Prefer upsert for people and companies.
+- {"op":"update","object":...,"id":...,"values":{...}}
+- {"op":"link"|"unlink","a":{"object":"contact","id":...},"b":{"object":"company","id":...},"primary":true}
+- {"op":"log","kind":"note"|"call"|"email"|"meeting","text":...,"on":[{"object":...,"id":...}],"at":ISO time,"outcome":...,"source_url":...}
+- {"op":"complete_task","id":...,"outcome":"reached"|"voicemail"|"no_answer"|"wrong_number","text":...,"next_step":...,"next_date":...}
+- {"op":"create_field","object":...,"label":...,"type":"text"|"longtext"|"number"|"currency"|"date"|"enum"|"boolean"|"email"|"phone"|"url","options":["A","B"]}; {"op":"update_field","object":...,"key":...,"label":...,"options":[...]}
+- {"op":"create_pipeline","name":...,"stages":["New","Talking","Won","Lost"]}; {"op":"update_pipeline","id":...,"name":...,"stage_order":[ids]}; {"op":"create_stage","pipeline_id":...,"name":...}; {"op":"update_stage","id":...,"name":...}
+- {"op":"merge","object":...,"keep":id,"lose":id}; {"op":"archive"|"restore","object":...,"id":...}; {"op":"retract","id":activity id}; {"op":"archive_field"|"archive_stage"|"archive_pipeline",...}
+Use "$name" as an id to point at an earlier step's "ref". Tasks take contact_id, company_id and deal_id, plus reasoning (why) and suggested_script (talking points). Deals take stage_id as an id or a stage name.`;
+
+const split = (name = '') => { const p = name.trim().split(/\s+/); return p.length > 1 ? { first_name: p.slice(0, -1).join(' '), last_name: p.at(-1) } : { first_name: p[0] || undefined }; };
+const drop = (o: Json) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== ''));
+
+function planCall(a: Json): [string, Json] {
+  if (!a.company?.name && !a.person) throw new Error('bad_value: give a company or a person');
+  const ops: Json[] = [];
+  if (a.company?.name) ops.push({ op: 'upsert', object: 'company', ref: 'company', keep_existing: true, values: drop({ name: a.company.name, website: a.company.website, phone: a.company.phone }) });
+  if (a.person) ops.push({ op: 'upsert', object: 'contact', ref: 'person', keep_existing: true, values: drop({ ...split(a.person.name), job_title: a.person.role, phone: a.person.phone, email: a.person.email }) });
+  if (a.company?.name && a.person) ops.push({ op: 'link', a: { object: 'contact', id: '$person' }, b: { object: 'company', id: '$company' } });
+  ops.push({ op: 'create', object: 'task', ref: 'call', values: drop({
+    title: `Call ${a.person?.name ?? a.company.name}`, task_type: 'call', due_at: a.due, reasoning: a.reason, suggested_script: a.script, source_ref: a.source_ref,
+    contact_id: a.person && '$person', company_id: a.company?.name && '$company' }) });
+  return ['submit', drop({ ops, source_ref: a.source_ref, asked_by: a.asked_by, reason: a.reason })];
+}
+// Names the ids a planned call ended up with.
+function callIds(r: any) {
+  if (!r?.results) return r;
+  const { results, ...rest } = r, by = (o: string) => results.find((x: Json) => x.object === o);
+  const c = by('company'), p = by('contact');
+  return { ...rest, company_id: c?.id, person_id: p?.id, call_id: by('task')?.id, created: { company: c?.created, person: p?.created }, possible_duplicates: [...(c?.possible_duplicates ?? []), ...(p?.possible_duplicates ?? [])] };
+}
+
+export const TOOLS: Tool[] = [
+  { name: 'crm_schema', description: 'Fields of every object (built-in and custom), dropdown options, pipelines and stages, time zone, and what saves at once or waits. Read this before writing.', inputSchema: schema({}), run: () => ['schema', {}] },
+  { name: 'crm_submit', description: `Change the CRM. Everyday changes save at once and can be undone by the owner. Deleting, merging and big batches wait for the owner; the answer then has status "pending". ${OPS}`,
+    inputSchema: schema({ ops: { type: 'array', items: { type: 'object' } }, reason: str('Why, in one or two plain sentences. The owner reads this.'), asked_by: str('Who you are working for'),
+      source_ref: str('Your own reference. Sending the same one again returns the first result instead of doing it twice.') }, ['ops', 'reason']), run: (a) => ['submit', a] },
+  { name: 'crm_review_status', description: 'What happened to a change you sent: pending, approved, rejected, withdrawn, failed or undone.', inputSchema: schema({ review_id: str(id), source_ref: str('or your source_ref') }), run: (a) => ['status', a], shape: callIds },
+  { name: 'crm_withdraw', description: 'Take back your own change while it still waits.', inputSchema: schema({ review_id: str(id) }, ['review_id']), run: (a) => ['withdraw', a] },
+  { name: 'crm_search', description: 'Find records of any kind by words, email or phone.', inputSchema: schema({ q: str('What to look for') }, ['q']), run: (a) => ['search', a] },
+  { name: 'crm_list', description: `List records. ${FILTER}`, inputSchema: schema({ object: object(), filter: { type: 'object' }, q: str('Words to look for'), sort: { type: 'array', items: { type: 'object' }, description: '[{"field":key,"dir":"asc"|"desc"}]' },
+      limit: { type: 'integer' }, offset: { type: 'integer' } }, ['object']), run: (a) => ['list', a] },
+  { name: 'crm_get', description: 'One record with its links and open tasks. An id that was merged away leads to the record it became.', inputSchema: schema({ object: object(), id: str(id) }, ['object', 'id']), run: (a) => ['record', a] },
+  { name: 'crm_timeline', description: 'What happened, newest first: for one record, or everywhere if you give none. kinds: note, call, email, meeting, created, updated, stage_changed, task_created, task_completed, linked, unlinked, merged, archived, restored.',
+    inputSchema: schema({ object: object(), id: str(id), kinds: { type: 'array', items: { type: 'string' } }, before: str('ISO time'), limit: { type: 'integer' } }), run: (a) => ['timeline', a] },
+  { name: 'crm_events', description: 'Everything after a cursor, oldest first. Keep "next" and send it as "after" next time.', inputSchema: schema({ after: { type: 'integer' }, limit: { type: 'integer' } }), run: (a) => ['events', a] },
+  { name: 'crm_dashboard', description: 'The daily briefing: tasks due and overdue, pipeline value, deals needing attention, recent activity, core reports.', inputSchema: schema({}), run: () => ['dashboard', {}] },
+  { name: 'crm_report', description: 'One report. metric: pipeline_value, conversion, velocity, task_completion or activity.', inputSchema: schema({ metric: { type: 'string', enum: ['pipeline_value', 'conversion', 'velocity', 'task_completion', 'activity'] }, days: { type: 'integer' }, pipeline_id: str(id) }, ['metric']), run: (a) => ['report', a] },
+  { name: 'crm_board', description: 'A pipeline with its stages, counts, totals and deals.', inputSchema: schema({ pipeline_id: str(id), filter: { type: 'object' }, q: str('Words to look for') }), run: (a) => ['board', a] },
+  { name: 'crm_duplicates', description: 'Pairs that look like the same person or company. Look at both before you propose a merge.', inputSchema: schema({}), run: () => ['duplicates', {}] },
+  // The names Quorumplane's contract uses.
+  { name: 'crm_plan_call', description: 'Queue a call for the owner, with the company and/or person it is with. Finds or adds them, links them, and makes the task.',
+    inputSchema: schema({ source_ref: str('qp:task:<id>, or qp:task:<id>#2 for a second call from one task'), company: { type: 'object', description: '{name, website, phone}' }, person: { type: 'object', description: '{name, role, phone, email}' },
+      reason: str('Why call'), script: str('Talking points'), asked_by: str('Who you are'), due: str('ISO time with offset') }, ['source_ref', 'reason']), run: planCall, shape: callIds },
+  { name: 'crm_add_note', description: 'Add a note to a person.', inputSchema: schema({ person_id: str(id), text: str('The note'), source_url: str('Where it came from'), asked_by: str('Who you are') }, ['person_id', 'text']),
+    run: (a) => ['submit', drop({ asked_by: a.asked_by, reason: 'Note', ops: [drop({ op: 'log', text: a.text, source_url: a.source_url, on: [{ object: 'contact', id: a.person_id }] })] })] },
+  { name: 'crm_find_person', description: 'Find people by name, email or phone.', inputSchema: schema({ q: str('Name, email or phone') }, ['q']), run: (a) => ['list', { object: 'contact', q: a.q, limit: 10 }] },
+  { name: 'crm_get_person', description: 'One person with their links and open tasks.', inputSchema: schema({ person_id: str(id) }, ['person_id']), run: (a) => ['record', { object: 'contact', id: a.person_id }] },
+  { name: 'crm_last_interactions', description: 'How the last calls with a person or company went.', inputSchema: schema({ person_id: str(id), company_id: str(id), limit: { type: 'integer' } }),
+    run: (a) => ['list', { object: 'task', limit: a.limit ?? 5, sort: [{ field: 'completed_at', dir: 'desc' }], filter: { and: [{ field: 'task_type', value: 'call' }, { field: 'status', value: 'completed' },
+      ...(a.person_id ? [{ field: 'contact_id', value: a.person_id }] : []), ...(a.company_id ? [{ field: 'company_id', value: a.company_id }] : [])] } }],
+    shape: (r) => r.rows.map((t: Json) => ({ call_id: t.id, time: t.completed_at, outcome: t.outcome, next_step: t.next_step, next_date: t.next_date })) },
+];
