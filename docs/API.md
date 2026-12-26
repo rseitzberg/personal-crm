@@ -3,7 +3,7 @@
 Address: `<API_URL>/functions/v1/crm`. Every request needs `Authorization: Bearer <bot key>`. The owner makes and turns off keys in Settings, Bots. A key can be read-only. It reaches nothing but this address.
 
 - **MCP:** `POST /mcp`. `tools/list` describes every tool. Start with `crm_schema`.
-- **Plain JSON:** `POST /v1/<action>` with a JSON body, or `GET /v1/<action>?...`. Actions: `schema`, `submit`, `status`, `withdraw`, `search`, `list`, `record`, `timeline`, `events`, `dashboard`, `report`, `board`, `duplicates`, `import`, `segments`, `segments/preview`.
+- **Plain JSON:** `POST /v1/<action>` with a JSON body, or `GET /v1/<action>?...`. Actions: `schema`, `submit`, `status`, `withdraw`, `search`, `list`, `record`, `timeline`, `events`, `dashboard`, `report`, `board`, `duplicates`, `import`, `segments`, `segments/preview`, `feedback`.
 
 ## What saves at once and what waits
 
@@ -14,6 +14,14 @@ Address: `<API_URL>/functions/v1/crm`. Every request needs `Authorization: Beare
 | Deleting (archiving), merging | Always waits |
 
 The owner can make any of the first group wait, and can change the 10. At 0, every new record waits. An answer has `status`: `approved` (saved) or `pending` (waiting), with a `review_id` to ask about later. There is no tool to approve, on purpose.
+
+## When you are stopped, and what the owner sends back
+
+- **Stopped:** a bot that sends the same change 3 times in an hour, adds nearly the same thing in 4 changes, changes one record 10 times, or has 20 requests refused in 10 minutes can no longer save until the owner lets it go on. Its answer starts with `paused:`. Tell the owner instead of retrying.
+- **Held:** a change with an error message or a placeholder where a name belongs waits for the owner. The third one stops the bot. `held_because` says why.
+- **Sent back:** when an answer has `suggestions_waiting`, call `feedback` (MCP: `crm_feedback`). Send the correction with `"answers": "<review_id>"` in your next `submit`, or call `feedback` with `review_id` and a `reply`.
+
+A refused request comes back as `{"error": "code: explanation"}`.
 
 ## Changing things
 

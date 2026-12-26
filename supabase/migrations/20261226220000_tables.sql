@@ -20,7 +20,11 @@ create table crm.bots (
   can_write boolean not null default true,
   created_at timestamptz not null default now(),
   last_used_at timestamptz,
-  revoked_at timestamptz
+  revoked_at timestamptz,
+  -- stopped by the guard until the owner says otherwise; the guard counts from guard_from
+  paused_at timestamptz,
+  paused_why text,
+  guard_from timestamptz not null default now()
 );
 
 create table crm.bot_log (
@@ -28,8 +32,10 @@ create table crm.bot_log (
   bot_id uuid not null references crm.bots(id),
   at timestamptz not null default now(),
   action text not null,
-  detail jsonb
+  detail jsonb,
+  error text
 );
+create index on crm.bot_log (bot_id, at);
 
 create table crm.settings (key text primary key, value jsonb not null);
 insert into crm.settings values
@@ -253,8 +259,13 @@ create table crm.changes (
   edited boolean not null default false,
   undoes uuid references crm.changes(id),
   created_at timestamptz not null default now(),
-  decided_at timestamptz
+  decided_at timestamptz,
+  guard text, -- why the guard held it
+  seen_at timestamptz, -- the owner has looked at what a bot saved
+  feedback text, feedback_at timestamptz, feedback_done_at timestamptz, feedback_reply text,
+  answers uuid references crm.changes(id) -- the change whose feedback this one acts on
 );
+create index on crm.changes (bot_id, created_at);
 create index on crm.changes (status, seq);
 
 -- Before and after of every row a change touched. This is what undo reads.

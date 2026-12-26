@@ -11,7 +11,7 @@ const db: Db = async (key, action, args) => {
     body: JSON.stringify({ key, action, args }),
   });
   const body = await r.json().catch(() => null);
-  if (r.ok) return { data: body };
+  if (r.ok) return body?.error ? { error: String(body.error) } : { data: body };
   // our own messages start with a short code; anything else stays in the log
   const m = String(body?.message ?? '');
   if (/^(step \d+: )?[a-z_]+(:|$)/.test(m)) return { error: m };

@@ -244,8 +244,9 @@ describe('bots', () => {
   });
 
   test('many small batches count as one big one', async () => {
-    for (let i = 0; i < 10; i++) expect((await submit([{ op: 'create', object: 'contact', values: { first_name: `N${i}` } }])).status).toBe('approved');
-    expect((await submit([{ op: 'create', object: 'contact', values: { first_name: 'N10' } }])).status).toBe('pending');
+    const names = 'Ada Bo Cy Di Ed Flo Gus Hal Ivy Jo Kim'.split(' ');
+    for (let i = 0; i < 10; i++) expect((await submit([{ op: 'create', object: 'contact', values: { first_name: names[i] } }])).status).toBe('approved');
+    expect((await submit([{ op: 'create', object: 'contact', values: { first_name: names[10] } }])).status).toBe('pending');
   });
 
   test('the owner can edit before approving, and a repeat never overwrites it', async () => {

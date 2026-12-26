@@ -35,7 +35,9 @@ Needs `main` to hold this file. In the [Cloudflare dashboard](https://dash.cloud
 Waits for the owner's choice of database project (see Open in [PLAN.md](PLAN.md)), and for the lock and restore tests.
 
 1. Create or choose the project. Its admin runs `supabase/roles.sql` once; `DATABASE_URL=... scripts/apply.sh` then applies the migrations. Never `supabase db push`. Deploy the edge function `crm`.
-2. In its settings: expose only the `crm_api` schema, turn sign-ups off, turn the authenticator app on, and set the site address to the CRM's address.
+2. Only after step 1, add `crm_api` to the exposed schemas. If the schema does not exist yet, the project's whole API stops with error 503 (reported by the Quorumplane side). For the same reason, take it off the list before you ever drop it.
+   - **Our own project:** also turn sign-ups off, turn authenticator apps on, set the site address, and expose nothing else we do not use.
+   - **A project shared with another app:** keep everything already on the list. Sign-ups, the site address, keys and all other settings belong to that app; ask its owner. We need authenticator apps on.
 3. Add the owner's login and make it the owner (README).
 4. In Cloudflare: the `crm` Worker, Settings, Build, build variables. Change `CRM_SITE` to the project address and the publishable key with a space between them, then start a new build.
 5. Open the address in a private tab: only the sign-in form should show.
