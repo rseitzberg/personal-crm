@@ -226,7 +226,7 @@ create function crm.r_schema(p jsonb) returns jsonb language sql stable set sear
         order by p.position, p.created_at), '[]') from crm.pipelines p where p.archived_at is null),
     'segments', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'object', object, 'kind', kind) order by lower(name)), '[]') from crm.segments where archived_at is null),
     'owners', (select coalesce(jsonb_agg(jsonb_build_object('id', user_id, 'name', name)), '[]') from crm.owners),
-    'timezone', crm.setting('timezone'), 'currency', crm.setting('currency'), 'approval', crm.setting('approval'), 'bulk_limit', crm.setting('bulk_limit')) $$;
+    'timezone', crm.setting('timezone'), 'currency', crm.setting('currency'), 'approval', crm.setting('approval'), 'bulk_limit', crm.setting('bulk_limit'), 'names', crm.setting('names')) $$;
 
 create function crm.r_board(p jsonb) returns jsonb language plpgsql stable set search_path = '' as $$
 declare pid uuid := (p ->> 'pipeline_id')::uuid; w text; r jsonb;
@@ -352,6 +352,8 @@ begin
     when 'segment_preview' then return crm.r_list(jsonb_build_object('object', p -> 'object', 'filter', p -> 'filter', 'limit', 10));
     when 'import_map' then return crm.guess_map(p -> 'columns');
     when 'imports' then return crm.r_imports(p);
+    when 'workflows' then return crm.r_workflows(p);
+    when 'workflow_estimate' then return crm.r_list(jsonb_build_object('object', p -> 'object', 'filter', p -> 'trigger' -> 'filter', 'limit', 10));
     else raise exception 'unknown_action: %', action;
   end case;
 end $$;
@@ -394,6 +396,10 @@ begin
     else return crm.read(action, args);
   end case;
 end $$;
+
+-- Runs what is due. The app calls it while it is open, and every bot request does too; a timer can call it once there is one.
+create function crm_api.tick() returns int language plpgsql security definer set search_path = '' set statement_timeout = '30s' as $$
+begin perform crm.need_owner(); return crm.tick(); end $$;
 
 create function crm_api.write(ops jsonb, meta jsonb default '{}') returns jsonb language plpgsql security definer set search_path = '' set statement_timeout = '30s' as $$
 declare who text := crm.need_owner();
@@ -439,6 +445,10 @@ begin
       when 'approval' then
         if jsonb_typeof(j) <> 'object' or exists (select 1 from jsonb_each(j) where key not in ('details', 'notes', 'tasks', 'links', 'structure') or value not in ('"auto"', '"ask"')) then
           raise exception 'bad_value: unknown approval setting'; end if;
+      when 'names' then
+        if jsonb_typeof(j) <> 'object' or exists (select 1 from jsonb_each(j) where key not in ('contact', 'company', 'deal', 'task')
+            or coalesce(btrim(value ->> 'one'), '') = '' or coalesce(btrim(value ->> 'many'), '') = '' or length(value ->> 'one') > 30 or length(value ->> 'many') > 30) then
+          raise exception 'bad_value: give each kind a name for one and for many, up to 30 letters'; end if;
       else raise exception 'unknown_setting: %', k;
     end case;
     update crm.settings set value = j where key = k;
@@ -456,6 +466,7 @@ begin
   if b.id is null then raise exception 'bad_key' using errcode = '28000'; end if;
   update crm.bots set last_used_at = now() where id = b.id and (last_used_at is null or last_used_at < now() - interval '1 minute');
   insert into crm.bot_log (bot_id, action, detail) values (b.id, action, jsonb_strip_nulls(jsonb_build_object('object', args -> 'object', 'id', args -> 'id', 'metric', args -> 'metric'))) returning id into lid;
+  perform crm.tick(true);
   -- a refusal is an answer, not a failed request: that way it is remembered, and a bot that keeps running into one is stopped
   begin
     r := crm.bot_action(b, action, args);
@@ -471,6 +482,8 @@ begin
   if jsonb_typeof(r) = 'object' and action in ('submit', 'status', 'schema', 'dashboard') then
     select count(*) into n from crm.changes x where x.bot_id = b.id and x.feedback is not null and x.feedback_done_at is null;
     if n > 0 then r := r || jsonb_build_object('suggestions_waiting', n); end if;
+    n := jsonb_array_length(crm.r_handoffs(b.id));
+    if n > 0 then r := r || jsonb_build_object('handoffs_waiting', n); end if;
   end if;
   return r;
 end $$;
@@ -490,6 +503,9 @@ begin
   when 'feedback' then
     if args ->> 'review_id' is not null then perform crm.answer_feedback(b.id, args ->> 'review_id', args ->> 'reply'); end if;
     return crm.r_feedback(b.id);
+  when 'handoffs' then
+    if args ->> 'id' is not null then perform crm.finish_handoff(b, args ->> 'id', args ->> 'reply'); end if;
+    return crm.r_handoffs(b.id);
   when 'withdraw' then
     update crm.changes set status = 'withdrawn', decided_at = now() where bot_id = b.id and id::text = args ->> 'review_id' and status = 'pending' returning * into c;
     if c.id is null then raise exception 'not_found: you have no waiting change with that id'; end if;
@@ -504,5 +520,5 @@ end $$;
 revoke all on all functions in schema crm from public;
 revoke all on all functions in schema crm_api from public;
 grant execute on function crm_api.whoami(), crm_api.read(text, jsonb), crm_api.write(jsonb, jsonb), crm_api.decide(uuid, boolean, text, jsonb),
-  crm_api.undo(uuid), crm_api.manage(text, jsonb) to authenticated;
+  crm_api.undo(uuid), crm_api.manage(text, jsonb), crm_api.tick() to authenticated;
 grant execute on function crm_api.bot(text, text, jsonb) to anon, authenticated;

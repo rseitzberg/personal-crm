@@ -1,4 +1,4 @@
-// Everything the app knows about the outside: six calls, answered by Supabase or, in the demo,
+// Everything the app knows about the outside: seven calls, answered by Supabase or, in the demo,
 // by the same database running inside the browser.
 export type Json = Record<string, any>;
 export type Obj = 'contact' | 'company' | 'deal' | 'task';
@@ -8,7 +8,7 @@ export type Session = { state: 'out' | 'second-step' | 'in' };
 export interface Backend {
   demo: boolean;
   session(): Promise<Session>;
-  rpc(fn: 'read' | 'write' | 'decide' | 'undo' | 'manage', args: Json): Promise<any>;
+  rpc(fn: 'read' | 'write' | 'decide' | 'undo' | 'manage' | 'tick', args: Json): Promise<any>;
   signIn?(email: string, password: string): Promise<void>;
   /** The authenticator app step: starts enrolment if there is no app yet. */
   secondStep?(): Promise<{ factorId: string; qr?: string; secret?: string }>;
@@ -37,6 +37,9 @@ export async function decide(id: string, approve: boolean, note: string | null =
 }
 export async function undo(id: string) { const r = await backend.rpc('undo', { id }); changed(); return r; }
 export async function manage(action: string, args: Json = {}) { const r = await backend.rpc('manage', { action, args }); changed(); return r; }
+
+/** Runs workflow steps that are due. There is no timer yet, so the open app does it. */
+export async function tick() { if ((await backend.rpc('tick', {})) > 0) changed(); }
 
 /** What a change would do, without saving anything. */
 export const tryOut = (ops: Op[]) => backend.rpc('write', { ops, meta: { dry_run: true } });

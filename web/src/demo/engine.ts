@@ -29,8 +29,8 @@ const builtIn = () => [...tablesSql.matchAll(/^\s*\('(contact|company|deal|task)
   .map(([, object, key, label, type, position, options, , ro]) => ({ id: uuid(), object, key, label: label.replaceAll("''", "'"), type, position: +position, options: JSON.parse(options), standard: true, read_only: ro === 'true', archived_at: null }));
 
 export function createEngine(ownerId: string) {
-  const db: Record<string, Map<string, Row>> = Object.fromEntries(['contacts', 'companies', 'deals', 'tasks', 'links', 'fields', 'pipelines', 'stages', 'activities', 'activity_links', 'views', 'bots', 'segments', 'segment_members'].map((t) => [t, new Map()]));
-  const settings: Json = { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago', currency: 'USD', bulk_limit: 10, approval: { details: 'auto', notes: 'auto', tasks: 'auto', links: 'auto', structure: 'auto' } };
+  const db: Record<string, Map<string, Row>> = Object.fromEntries(['contacts', 'companies', 'deals', 'tasks', 'links', 'fields', 'pipelines', 'stages', 'activities', 'activity_links', 'views', 'bots', 'segments', 'segment_members', 'workflows'].map((t) => [t, new Map()]));
+  const settings: Json = { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago', currency: 'USD', bulk_limit: 10, approval: { details: 'auto', notes: 'auto', tasks: 'auto', links: 'auto', structure: 'auto' }, names: {} };
   const changes: Json[] = [];
   let log: Touched[] | null = null, who = { kind: 'owner', name: 'You' }, seq = 0, quiet = false, importing = '';
   const all = (t: string) => [...db[t].values()], live = (t: string) => all(t).filter((r) => !r.archived_at);
@@ -124,7 +124,7 @@ export function createEngine(ownerId: string) {
     }
     if (o === 'company' && !('domain' in std) && std.website && !cur?.domain) std.domain = domainOf(std.website);
     const blank = Object.fromEntries(all('fields').filter((f) => f.object === o && f.standard).map((f) => [f.key, LISTS[f.key] ?? null]));
-    const row: Row = cur ? { ...cur, ...std, custom: { ...cur.custom, ...custom } } : { id: uuid(), ...blank, ...(o === 'task' && { task_type: 'todo', priority: 'normal', status: 'pending', assigned_to: ownerId, ...(who.kind === 'bot' && { source_agent: who.name }) }), ...(o === 'deal' && { currency: settings.currency }),
+    const row: Row = cur ? { ...cur, ...std, custom: { ...cur.custom, ...custom } } : { id: uuid(), ...blank, ...(o === 'task' && { task_type: 'todo', priority: 'normal', status: 'pending', assigned_to: ownerId, ...(who.kind !== 'owner' && { source_agent: who.name }) }), ...(o === 'deal' && { currency: settings.currency }),
       ...Object.fromEntries(Object.entries(std).filter(([, v]) => v != null)), custom, created_by: who.name, created_at: now(), updated_at: now(), archived_at: null, merged_into: null };
     for (const [k, v] of Object.entries(row.custom)) if (v == null) delete row.custom[k];
     if (o === 'contact' && ![row.first_name, row.last_name, row.email, row.phone].some(Boolean)) fail('bad_value: a contact needs a name, an email or a phone');
@@ -244,6 +244,7 @@ export function createEngine(ownerId: string) {
       }
       case 'import': return runImport(op);
       case 'create_segment': case 'update_segment': case 'archive_segment': case 'segment_add': case 'segment_remove': return segmentOp(op, ref);
+      case 'create_workflow': case 'update_workflow': case 'start_workflow': case 'pause_workflow': case 'archive_workflow': return workflowOp(op, ref);
       default: return fail(`unknown_op: ${op.op}`);
     }
   }
@@ -278,7 +279,7 @@ export function createEngine(ownerId: string) {
       s = put('segments', { ...s, name: op.name?.trim() ?? s.name, filter: op.filter ?? s.filter }); tryRules(s.object, { segment: s.id });
     }
     if (op.op === 'archive_segment') {
-      if ([...live('segments').filter((x) => x.id !== s.id).map((x) => x.filter), ...all('views').map((v) => v.definition)].some((x) => JSON.stringify(x ?? '').includes(s.id))) fail(`in_use: another segment or a saved view uses "${s.name}"`);
+      if ([...live('segments').filter((x) => x.id !== s.id).map((x) => x.filter), ...all('views').map((v) => v.definition), ...live('workflows')].some((x) => JSON.stringify(x ?? '').includes(s.id))) fail(`in_use: another segment, a saved view or a workflow uses "${s.name}"`);
       put('segments', { ...s, archived_at: now() });
     }
     if (op.records) {
@@ -290,6 +291,116 @@ export function createEngine(ownerId: string) {
     }
     return { segment: s.id, id: s.id, changed: n };
   }
+
+  // ------------------------------------------------------------ workflows: the same steps as 20261226220400_workflows.sql
+  const runs: Json[] = [], inside = new Map<string, Set<string>>();
+  let running = false, depth = 0;
+  const linkedId = (o: string, id: string, other: string): string | undefined => (o === other ? id : neighbours(o, id, other)[0]?.id);
+  const say = (f: Json, v: any): string | null => {
+    if (v == null || v === '' || (Array.isArray(v) && !v.length)) return null;
+    const long = { month: 'long', day: 'numeric', year: 'numeric' } as const;
+    switch (f.type) {
+      case 'enum': return f.options.find((o: Json) => o.value === v)?.label ?? String(v);
+      case 'list': return v.join(', ');
+      case 'stage': return db.stages.get(v)?.name; case 'pipeline': return db.pipelines.get(v)?.name; case 'user': return 'You';
+      case 'date': return new Date(`${v}T12:00:00`).toLocaleDateString('en-US', long);
+      case 'datetime': return new Date(v).toLocaleString('en-US', { ...long, hour: 'numeric', minute: '2-digit' }).replace(' at ', ', ');
+      case 'boolean': return v ? 'Yes' : 'No';
+      case 'currency': return Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/\.00$/, '');
+      default: return String(v);
+    }
+  };
+  /** Puts the record's own values where a text says {{first_name}}. Without a record it only checks the names. */
+  function fill(t: string | undefined, o: string, id?: string): string | undefined {
+    const bare = t?.replace(/\{\{\s*([a-z0-9_]+)(?:\.([a-z0-9_]+))?\s*(?:\|([^{}]*))?\}\}/g, (whole, a: string, b?: string, or?: string) => {
+      const on = b ? a : o, k = b ?? a; if (!TBL[on] || (on === 'task' && o !== 'task')) fail(`bad_text: "${whole}" is not something this can fill in`);
+      const f = on === 'contact' && k === 'name' ? null : fieldsOf(on).find((x) => x.key === k && x.type !== 'record') ?? fail(`bad_text: ${on} has no field "${k}"`);
+      const rid = id && linkedId(o, id, on); return (rid ? (f ? say(f, flat(db[TBL[on]].get(rid)!)[k]) : title(on, rid)) : null) ?? or?.trim() ?? '';
+    });
+    if (!id && bare?.includes('{{')) fail('bad_text: write a field as {{first_name}} or {{company.name}}');
+    return bare;
+  }
+  const waitOf = (s: Json) => (Number(s.days ?? 0) * 1440 + Number(s.hours ?? 0) * 60 + Number(s.minutes ?? 0)) * 6e4;
+  function tryValues(o: string, values: Json) { for (const [k, v] of Object.entries(values)) { const f = fieldsOf(o).find((x) => x.key === k) ?? fail(`unknown_field: ${o} has no field "${k}"`); if (f.read_only) fail(`read_only: ${k} is set by the CRM`); if (!['stage', 'pipeline', 'record', 'user'].includes(f.type)) check(f, v); } }
+  function trySteps(o: string, steps: any, deep = 0): number {
+    if (!Array.isArray(steps)) fail('bad_steps: steps must be a list'); if (deep > 5) fail('bad_steps: too many branches inside each other'); let n = 0;
+    for (const s of steps as Json[]) {
+      const on = s.on ?? o, need = (x: any, why: string) => { if (!String(x ?? '').trim()) fail(`bad_steps: ${why}`); }; n++;
+      if (['update', 'add_to_segment', 'remove_from_segment'].includes(s.do) && (!TBL[on] || (on === 'task' && o !== 'task'))) fail(`bad_steps: a ${o} has no linked "${on}"`);
+      if (s.do === 'task') { need(s.title, 'a task needs a title'); for (const k of ['title', 'description', 'reasoning', 'suggested_script']) fill(s[k], o); tryValues('task', copy({ task_type: s.task_type, priority: s.priority })); if (!(Number(s.due_in_days ?? 0) >= 0 && Number(s.due_in_days ?? 0) <= 3650)) fail('bad_steps: due_in_days must be from 0 to 3650'); }
+      else if (s.do === 'note') { need(s.text, 'a note needs text'); fill(s.text, o); }
+      else if (s.do === 'update') { if (!Object.keys(s.values ?? {}).length) fail('bad_steps: say what to change'); tryValues(on, s.values); }
+      else if (s.do === 'add_to_segment' || s.do === 'remove_from_segment') { const g = segment(s.segment); if (g.object !== on) fail(`bad_steps: the segment "${g.name}" holds another kind of record`); if (g.kind !== 'static') fail(`bad_steps: "${g.name}" fills itself from its rules`); }
+      else if (s.do === 'wait') { if (!(waitOf(s) >= 6e4 && waitOf(s) <= 366 * 864e5)) fail('bad_steps: wait from one minute to a year'); }
+      else if (s.do === 'if') { if (!Object.keys(s.filter ?? {}).length) fail('bad_steps: a branch needs at least one rule'); tryRules(o, s.filter); n += trySteps(o, s.then ?? [], deep + 1) + trySteps(o, s.else ?? [], deep + 1); }
+      else if (s.do === 'hand_off') { need(s.message, 'tell the bot what to do'); fill(s.message, o); if (s.to && !all('bots').some((b) => !b.revoked_at && b.name.toLowerCase() === s.to.toLowerCase())) fail(`not_found: no bot called "${s.to}"`); }
+      else fail(`bad_steps: unknown step "${s.do ?? 'none'}"`);
+    }
+    if (!deep && !(n >= 1 && n <= 50)) fail('bad_steps: a workflow has 1 to 50 steps'); return n;
+  }
+  function tryWorkflow(w: Json) {
+    const t = w.trigger ?? {}; if (!['added', 'changed', 'matches'].includes(t.on)) fail('bad_trigger: "on" must be added, changed or matches');
+    if (t.on === 'matches' && !Object.keys(t.filter ?? {}).length) fail('bad_trigger: say what it must match');
+    if (t.on === 'changed' && !fieldsOf(w.object).some((f) => f.key === t.field)) fail(`unknown_field: ${w.object} has no field "${t.field ?? ''}"`);
+    tryRules(w.object, t.filter); trySteps(w.object, w.steps);
+  }
+  const hits = (w: Json) => live(TBL[w.object]).filter((r) => passes(w.object, r, w.trigger.filter)).map((r) => r.id);
+  function workflowOp(op: Op, ref: (x: any) => any): Json {
+    const named = (n: any, not?: string) => { if (!n?.trim()) fail('bad_value: it needs a name'); if (live('workflows').some((x) => x.id !== not && x.name.toLowerCase() === n.trim().toLowerCase())) fail('taken: there is already a workflow with that name'); return n.trim(); };
+    if (op.op === 'create_workflow') { const w = { id: uuid(), name: named(op.name), object: op.object ?? 'contact', trigger: op.trigger ?? {}, steps: op.steps ?? [], again: !!op.again, state: 'draft', why: null, active_since: null, created_by: who.name, ...stamp() }; tryWorkflow(w); put('workflows', w); return { workflow: w.id, id: w.id, state: w.state }; }
+    const key = String(ref(op.id)).toLowerCase(), w = live('workflows').find((x) => x.id === key || x.name.toLowerCase() === key) ?? fail(`not_found: no workflow "${op.id}"`); let next: Row = w, n = 0;
+    if (op.op === 'update_workflow') {
+      if (w.state === 'active' && (op.trigger || op.steps || 'again' in op)) fail(`locked: pause "${w.name}" before you change what it does`);
+      next = { ...w, name: op.name ? named(op.name, w.id) : w.name, trigger: op.trigger ?? w.trigger, steps: op.steps ?? w.steps, again: op.again ?? w.again }; tryWorkflow(next);
+    } else if (op.op === 'start_workflow') {
+      tryWorkflow(w); next = { ...w, state: 'active', why: null, active_since: now() }; const ids = hits(w); inside.set(w.id, new Set(ids)); if (op.existing) n = begin(next, ids, 0, true);
+    } else next = op.op === 'pause_workflow' ? { ...w, state: 'paused', why: null } : { ...w, archived_at: now() };
+    put('workflows', next); return { workflow: w.id, id: w.id, state: next.state, ...(op.op === 'start_workflow' && { started_for: n }) };
+  }
+  const halt = (w: Json, why: string) => { Object.assign(db.workflows.get(w.id)!, { state: 'paused', why }); };
+  function begin(w: Json, ids: string[], deep: number, existing = false): number {
+    const go = [...new Set(ids)].filter((x) => !runs.some((r) => r.workflow_id === w.id && r.record_id === x && (r.state === 'running' || !w.again))); if (!go.length) return 0;
+    if (deep >= 5) { halt(w, 'Workflows kept setting each other off.'); return 0; }
+    const since = Math.max(+new Date(w.active_since), Date.now() - 36e5), recent = runs.filter((r) => r.workflow_id === w.id && !r.existing && +new Date(r.started_at) >= since).length;
+    if (!existing && recent + go.length > 100) { halt(w, `${recent + go.length} records set it off within an hour, and the limit is 100. It did not start for the last ${go.length}.`); return 0; }
+    for (const id of go) runs.push({ id: runs.length + 1, workflow_id: w.id, record_id: id, state: 'running', rest: copy(w.steps), due_at: now(), depth: deep, existing, started_at: now(), log: [] });
+    return go.length;
+  }
+  function scan(w: Json, deep: number) { const was = inside.get(w.id) ?? new Set<string>(), ids = hits(w); inside.set(w.id, new Set(ids)); begin(w, ids.filter((x) => !was.has(x)), deep); }
+  /** After a change is saved: start what it sets off, then run what can run at once. */
+  function setOff(rows: Touched[]) {
+    for (const w of live('workflows').filter((x) => x.state === 'active')) try {
+      const t = w.trigger, k = t.field; if (t.on === 'matches') { scan(w, depth); continue; }
+      const ids = rows.filter((r) => r.tbl === TBL[w.object] && r.after && (t.on === 'added' ? !r.before : !same(flat(r.after)[k], r.before ? flat(r.before)[k] : null))).map((r) => r.id);
+      begin(w, ids.filter((id) => { const r = db[TBL[w.object]].get(id); return r && !r.archived_at && passes(w.object, r, t.filter); }), depth);
+    } catch (e) { halt(w, `It no longer works: ${(e as Error).message}`); }
+    runDue(25);
+  }
+  function runDue(limit: number): number {
+    if (running) return 0; running = true; let n = 0;
+    try {
+      while (limit-- > 0) {
+        const r = runs.filter((x) => x.state === 'running' && x.due_at <= now() && db.workflows.get(x.workflow_id)?.state === 'active' && !db.workflows.get(x.workflow_id)!.archived_at).sort((a, b) => (a.due_at === b.due_at ? a.id - b.id : a.due_at < b.due_at ? -1 : 1))[0];
+        if (!r) break; const w = db.workflows.get(r.workflow_id)!, s = r.rest[0], o = w.object as string; if (!s) { r.state = 'done'; limit++; continue; } n++;
+        const note = (result: string, change_id: string | null = null) => r.log.push({ at: now(), step: s.do, result, change_id });
+        try {
+          const id = liveId(o, r.record_id); if (db[TBL[o]].get(id)!.archived_at) { r.state = 'stopped'; note('Stopped: the record is archived'); continue; }
+          const to = s.on ?? o, target = linkedId(o, id, to); let rest: Json[] = r.rest.slice(1), due = now(), op: Op | null = null, said = 'Done';
+          if (s.do === 'wait') { const d = new Date(Date.now() + waitOf(s)); due = d.toISOString(); said = `Waits until ${d.toLocaleString('en-US', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`; }
+          else if (s.do === 'if') { const yes = passes(o, db[TBL[o]].get(id)!, s.filter); rest = [...((yes ? s.then : s.else) ?? []), ...rest]; said = yes ? 'Yes' : 'No'; }
+          else if (s.do === 'hand_off') said = `Handed to ${s.to ?? 'the first bot that asks'}`;
+          else if (s.do === 'task') { const d = new Date(); d.setDate(d.getDate() + Number(s.due_in_days ?? 0)); d.setHours(17, 0, 0, 0);
+            op = { op: 'create', object: 'task', values: copy({ title: fill(s.title, o, id), task_type: s.task_type, priority: s.priority, due_at: d.toISOString(), description: fill(s.description, o, id), reasoning: fill(s.reasoning, o, id), suggested_script: fill(s.suggested_script, o, id), ...Object.fromEntries(ENDS.map((e) => [`${e}_id`, linkedId(o, id, e)])) }) }; }
+          else if (s.do === 'note') op = { op: 'log', text: fill(s.text, o, id), on: [{ object: o, id }] };
+          else if (!target) said = `Skipped: there is no linked ${to}`;
+          else op = s.do === 'update' ? { op: 'update', object: to, id: target, values: s.values } : { op: s.do === 'add_to_segment' ? 'segment_add' : 'segment_remove', id: segment(s.segment).id, records: [target] };
+          depth = r.depth + 1; note(said, op && (submit([op], { reason: `A step of the workflow "${w.name}"` }, undefined, `Workflow: ${w.name}`) as Json).review_id); r.rest = rest; r.due_at = due;
+        } catch (e) { r.state = 'failed'; note(`Failed: ${(e as Error).message.replace(/^([a-z_]+: )/, '')}`); }
+      }
+    } finally { running = false; depth = 0; }
+    return n;
+  }
+  function tick() { for (const w of live('workflows').filter((x) => x.state === 'active' && x.trigger.on === 'matches')) try { scan(w, 0); } catch (e) { halt(w, `It no longer works: ${(e as Error).message}`); } return runDue(50); }
 
   // ------------------------------------------------------------ imports
   const bare = (s: any) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -381,7 +492,7 @@ export function createEngine(ownerId: string) {
       return copy({ import_id: importing, segment_id: sid || undefined, ...s });
     } finally { importing = ''; }
   }
-  const classOf = (op: Op) => (op.op === 'import' ? 'details' : ['create', 'update', 'upsert'].includes(op.op) ? (op.object === 'task' ? 'tasks' : 'details') : op.op === 'log' ? 'notes' : op.op === 'complete_task' ? 'tasks' : /^(un)?link$/.test(op.op) ? 'links' : op.op === 'merge' ? 'merge' : /^archive|^retract/.test(op.op) ? 'delete' : op.op === 'restore' ? 'details' : 'structure');
+  const classOf = (op: Op) => (op.op === 'import' ? 'details' : ['create', 'update', 'upsert'].includes(op.op) ? (op.object === 'task' ? 'tasks' : 'details') : op.op === 'log' ? 'notes' : op.op === 'complete_task' ? 'tasks' : /^(un)?link$/.test(op.op) ? 'links' : op.op === 'merge' ? 'merge' : op.op === 'start_workflow' ? 'automation' : /^archive|^retract/.test(op.op) ? 'delete' : op.op === 'restore' ? 'details' : 'structure');
   const takeBack = (rows: Touched[]) => { for (const r of [...rows].reverse()) if (r.before) db[r.tbl].set(r.id, r.before); else db[r.tbl].delete(r.id); };
   /** Runs all steps or none, and says which rows they touched. */
   function run(ops: Op[], keep = true): { results: Json[]; rows: Touched[] } {
@@ -398,8 +509,8 @@ export function createEngine(ownerId: string) {
   }
   const summary = (c: Json) => ({ review_id: c.id, status: c.status === 'applied' ? 'approved' : c.status, waits_for: c.waits_for, reason: c.note, results: c.results });
   const shown = (rows: Touched[]) => rows.filter((r) => r.tbl !== 'activity_links' && (r.tbl !== 'activities' || AUTHORED.includes(r.after?.kind)));
-  function submit(ops: Op[], meta: Json = {}, bot?: Row) {
-    who = bot ? { kind: 'bot', name: bot.name } : { kind: 'owner', name: 'You' };
+  function submit(ops: Op[], meta: Json = {}, bot?: Row, flow?: string) {
+    who = bot ? { kind: 'bot', name: bot.name } : flow ? { kind: 'system', name: flow } : { kind: 'owner', name: 'You' };
     const waits = new Set<string>(); if (bot) for (const op of ops) { const k = classOf(op); if (settings.approval[k] !== 'auto') waits.add(k); }
     const dry = !!meta.dry_run, r = run(ops, !waits.size && !dry), totals = r.results.filter((x) => x.rows_processed != null).map(({ import_id: _, segment_id: _s, ...x }) => x);
     if (dry) { who = { kind: 'owner', name: 'You' }; return { status: 'preview', results: r.results }; }
@@ -410,6 +521,7 @@ export function createEngine(ownerId: string) {
     const c = { id: uuid(), seq: ++seq, by: who.name, by_kind: who.kind, asked_by: meta.asked_by ?? null, reason: meta.reason ?? null, source_ref: meta.source_ref ?? null, status: waits.size ? 'pending' : 'applied', waits_for: [...waits], note: null, edited: false, undoes: null,
       created_at: now(), decided_at: null, ops: copy(ops), bot_id: bot?.id ?? null, guard, seen_at: null, feedback: null, feedback_done_at: null, answers: meta.answers ?? null, touched: r.rows, results: !waits.size ? r.results : totals.length ? totals : null };
     changes.push(c); who = { kind: 'owner', name: 'You' };
+    if (c.status === 'applied') setOff(r.rows);
     return summary(c);
   }
   const change = (id: string) => changes.find((c) => c.id === id) ?? fail('not_found: no such change');
@@ -419,7 +531,7 @@ export function createEngine(ownerId: string) {
     if (!approve) { c.status = 'rejected'; return summary(c); }
     who = { kind: c.by_kind, name: c.by };
     try { const r = run(ops ?? c.ops); Object.assign(c, { status: 'applied', touched: r.rows, results: r.results, edited: !!ops && !same(ops, c.ops), ops: ops ?? c.ops }); } catch (e) { c.status = 'failed'; c.note = (e as Error).message; }
-    who = { kind: 'owner', name: 'You' }; return summary(c);
+    who = { kind: 'owner', name: 'You' }; if (c.status === 'applied') setOff(c.touched); return summary(c);
   }
   function undo(id: string) {
     const c = change(id); if (c.status !== 'applied' || c.undoes) fail('cannot_undo: only a saved change can be undone');
@@ -515,6 +627,11 @@ export function createEngine(ownerId: string) {
     segments: (p) => live('segments').filter((s) => (!p.id || s.id === p.id) && (!p.object || s.object === p.object)).sort((a, b) => (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1)).map((s) => ({ ...s, member_count: members(s).length })),
     segment_preview: (p) => { tryRules(p.object, p.filter); return list({ object: p.object, filter: p.filter, limit: 10 }); },
     import_map: (p) => guessMap(p.columns),
+    workflows: (p) => live('workflows').filter((w) => !p.id || w.id === p.id).sort((a, b) => (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1)).map((w) => {
+      const mine = runs.filter((r) => r.workflow_id === w.id), n = (s: string) => mine.filter((r) => r.state === s).length;
+      return { ...w, counts: { running: n('running'), done: n('done'), failed: n('failed') }, runs: p.id ? mine.slice(-50).reverse().map((r) => ({ id: r.id, record: brief(w.object, r.record_id), state: r.state, started_at: r.started_at, due_at: r.state === 'running' ? r.due_at : null, log: r.log })) : null };
+    }),
+    workflow_estimate: (p) => { tryRules(p.object, p.trigger?.filter); return list({ object: p.object, filter: p.trigger?.filter, limit: 10 }); },
     imports: () => changes.filter((c) => c.ops[0]?.op === 'import' && ['applied', 'undone'].includes(c.status)).reverse().map((c) => ({ id: c.results[0].import_id, name: c.results[0].name, created_at: c.created_at, by: c.by, by_kind: c.by_kind, change_id: c.id, status: c.status, summary: c.results[0] })),
     record: (p) => {
       const o = p.object, id = liveId(o, p.id), r = db[TBL[o]].get(id)!;
@@ -552,8 +669,8 @@ export function createEngine(ownerId: string) {
         const on = all('activity_links').find((l) => l.activity_id === r.id), o = objOf(r.tbl) ?? on?.object, id = objOf(r.tbl) ? r.id : on?.object_id;
         return [r.id, { object: o, id, title: title(o, id), did: r.tbl === 'activities' ? r.after!.kind : r.before ? 'changed' : 'added', text: r.after?.body ?? undefined }];
       })).values()];
-      return { total: n.length, items: n.slice(0, p.limit ?? 20).map(({ touched: t, ops: o, results, ...c }) => ({ ...c, ...(o[0]?.op === 'import' && { import: results[0] }), titles: [], count: told({ touched: t }).length, told: told({ touched: t }).slice(0, 6) })),
-        stopped: live('bots').filter((b) => b.paused_at && !b.revoked_at).map((b) => ({ id: b.id, name: b.name, why: b.paused_why, at: b.paused_at, change: changes.findLast((c) => c.bot_id === b.id && c.status === 'pending' && c.guard)?.id })) };
+      return { total: n.length, items: n.slice(0, p.limit ?? 20).map(({ touched: t, ops: o, results, ...c }) => ({ ...c, ...(o[0]?.op === 'import' && { import: results[0] }), titles: (t as Touched[]).map((x) => x.after?.label ?? x.after?.name).filter((x) => x && !told({ touched: t }).length), count: told({ touched: t }).length, told: told({ touched: t }).slice(0, 6) })),
+        stopped: live('bots').filter((b) => b.paused_at && !b.revoked_at).map((b) => ({ id: b.id, name: b.name, why: b.paused_why, at: b.paused_at, change: changes.findLast((c) => c.bot_id === b.id && c.status === 'pending' && c.guard)?.id })), workflows: live('workflows').filter((w) => w.why).map(({ id, name, why }) => ({ id, name, why })) };
     },
     bots: () => all('bots').map(({ key: _, ...b }) => b),
     views: () => all('views').sort((a, b) => (a.name < b.name ? -1 : 1)),
@@ -571,6 +688,7 @@ export function createEngine(ownerId: string) {
       if (p.key === 'timezone') try { new Intl.DateTimeFormat('en', { timeZone: p.value }); } catch { fail('bad_value: unknown time zone'); }
       if (p.key === 'currency' && !/^[A-Z]{3}$/.test(p.value)) fail('bad_value: use a three-letter currency');
       if (p.key === 'bulk_limit' && !(Number.isInteger(p.value) && p.value >= 0 && p.value <= 1000)) fail('bad_value: use a whole number from 0 to 1000');
+      if (p.key === 'names' && Object.entries(p.value as Json).some(([k, v]) => !TBL[k] || ![v.one, v.many].every((x) => x?.trim() && x.length <= 30))) fail('bad_value: give each kind a name for one and for many, up to 30 letters');
       settings[p.key] = p.value; return { [p.key]: p.value };
     },
   };
@@ -582,7 +700,7 @@ export function createEngine(ownerId: string) {
     /** The owner's calls. Answers are copies, as they would be over the network. */
     call(fn: string, a: Json): any {
       const pick = (m: Record<string, (p: Json) => any>) => (m[a.action] ?? fail(`unknown_action: ${a.action}`))(copy(a.args ?? {}));
-      return copy(fn === 'read' ? pick(reads) : fn === 'manage' ? pick(manages) : fn === 'write' ? submit(a.ops, a.meta ?? {}) : fn === 'decide' ? decide(a.id, a.approve, a.note, a.ops) : undo(a.id));
+      return copy(fn === 'read' ? pick(reads) : fn === 'manage' ? pick(manages) : fn === 'write' ? submit(a.ops, a.meta ?? {}) : fn === 'tick' ? tick() : fn === 'decide' ? decide(a.id, a.approve, a.note, a.ops) : undo(a.id));
     },
     /** A change sent with a bot's key. */
     bot(key: string, ops: Op[], meta: Json) {

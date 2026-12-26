@@ -288,7 +288,7 @@ do $$ declare o text; t text; begin
     execute format('create trigger a_stamp before update on crm.%I for each row execute function crm.stamp()', t);
     execute format('create trigger b_tell after insert or update on crm.%I for each row execute function crm.tell_timeline(%L)', t, o);
   end loop;
-  foreach t in array array['contacts','companies','deals','tasks','links','fields','pipelines','stages','activities','activity_links','segments','segment_members'] loop
+  foreach t in array array['contacts','companies','deals','tasks','links','fields','pipelines','stages','activities','activity_links','segments','segment_members','workflows'] loop
     execute format('create trigger a_log after insert or update or delete on crm.%I for each row execute function crm.log_row()', t);
   end loop;
 end $$;
@@ -503,9 +503,10 @@ create function crm.op_class(op jsonb) returns text language sql immutable set s
     when op ->> 'op' = 'link' then 'links'
     when op ->> 'op' = 'unlink' then 'links'
     when op ->> 'op' in ('create_field', 'update_field', 'create_pipeline', 'update_pipeline', 'create_stage', 'update_stage',
-      'create_segment', 'update_segment', 'segment_add', 'segment_remove') then 'structure'
+      'create_segment', 'update_segment', 'segment_add', 'segment_remove', 'create_workflow', 'update_workflow', 'pause_workflow') then 'structure'
+    when op ->> 'op' = 'start_workflow' then 'automation'
     when op ->> 'op' = 'merge' then 'merge'
-    when op ->> 'op' in ('archive', 'archive_field', 'archive_stage', 'archive_pipeline', 'archive_segment', 'retract') then 'delete'
+    when op ->> 'op' in ('archive', 'archive_field', 'archive_stage', 'archive_pipeline', 'archive_segment', 'archive_workflow', 'retract') then 'delete'
   end $$;
 
 -- An import does several kinds of thing at once.
@@ -696,6 +697,7 @@ begin
 
   when 'import' then return crm.run_import(op);
   when 'create_segment', 'update_segment', 'archive_segment', 'segment_add', 'segment_remove' then return crm.segment_op(op, refs);
+  when 'create_workflow', 'update_workflow', 'start_workflow', 'pause_workflow', 'archive_workflow' then return crm.workflow_op(op, refs);
   else
     raise exception 'unknown_op: %', coalesce(kind, 'none');
   end case;
@@ -722,7 +724,8 @@ begin
       when raise_exception then raise exception 'step %: %', i, sqlerrm;
       when unique_violation then
         raise exception 'step %: taken: %', i, case when sqlerrm like '%companies_domain%' then 'another company already has that domain; use upsert to update it'
-          when sqlerrm like '%segments_name%' then 'there is already a segment with that name' else sqlerrm end;
+          when sqlerrm like '%segments_name%' then 'there is already a segment with that name'
+          when sqlerrm like '%workflows_name%' then 'there is already a workflow with that name' else sqlerrm end;
       when check_violation or not_null_violation then
         raise exception 'step %: bad_value: %', i, case when sqlerrm like '%contact_has_something%' then 'a contact needs a name, an email or a phone' else sqlerrm end;
       when invalid_text_representation or invalid_datetime_format or datetime_field_overflow or numeric_value_out_of_range or foreign_key_violation then
@@ -770,7 +773,7 @@ begin
   for op in select * from jsonb_array_elements(ops) loop
     if crm.op_classes(op) is null then raise exception 'unknown_op: %', coalesce(op ->> 'op', 'none'); end if;
     foreach cls in array crm.op_classes(op) loop
-      if p_kind = 'bot' and (cls in ('merge', 'delete') or coalesce(pol ->> cls, 'ask') <> 'auto') and not cls = any (waits) then waits := waits || cls; end if;
+      if p_kind = 'bot' and (cls in ('merge', 'delete', 'automation') or coalesce(pol ->> cls, 'ask') <> 'auto') and not cls = any (waits) then waits := waits || cls; end if;
     end loop;
   end loop;
   -- one batch at a time per bot, so the hourly count below cannot be raced
@@ -810,6 +813,7 @@ begin
     perform crm.answer_feedback(p_bot, meta ->> 'answers', null);
     update crm.changes set answers = (meta ->> 'answers')::uuid where id = c.id returning * into c;
   end if;
+  if c.status = 'applied' then perform crm.set_off(c.id); end if;
   return c;
 end $$;
 
@@ -832,6 +836,7 @@ begin
   perform set_config('crm.change_id', '', true);
   update crm.changes set status = case when err is null then 'applied' else 'failed' end, note = coalesce(err, p_note), result = res,
     edited = p_ops is not null and p_ops <> c.ops, ops = coalesce(p_ops, c.ops), decided_at = now() where id = p_id returning * into c;
+  if err is null then perform crm.set_off(c.id); end if;
   return c;
 end $$;
 

@@ -1,5 +1,5 @@
 import type { Json } from '../api';
-import { day, money, useRead } from '../lib';
+import { MANY, day, low, money, useRead } from '../lib';
 import { Empty, Problem } from '../ui';
 import { News } from './News';
 import { TaskRow } from './Tasks';
@@ -23,17 +23,17 @@ export function Home() {
           {d.tasks.total > d.tasks.rows.length && <a href="#/tasks">See all {d.tasks.total}</a>}
         </section>
         <section>
-          <h2>Open deals</h2>
+          <h2>Open {low('deal', true)}</h2>
           {pipes.map((p) => <div key={p}>{pipes.length > 1 && <h3>{p}</h3>}<table className="bars"><tbody>{lines.filter((l) => l.pipeline === p).map((l) => (
             <tr key={l.stage + l.currency}><th scope="row">{l.stage}</th><td><i style={{ width: `${(l.value / max) * 100}%` }} /></td><td>{l.deals}</td><td>{money(l.value, l.currency)}</td></tr>))}</tbody></table></div>)}
-          {!lines.length && <Empty>No open deals.</Empty>}
+          {!lines.length && <Empty>No open {low('deal', true)}.</Empty>}
           {d.attention.length > 0 && <><h3>Needs attention</h3><ul className="plain">{d.attention.map((x: Json) => (
             <li key={x.id}><a href={`#/deals/${x.id}`}>{x.title}</a> <small>{x.why === 'past_close_date' ? `close date was ${day(x.close_date)}` : 'nothing for two weeks'}</small></li>))}</ul></>}
         </section>
         <section>
           <h2>Reports</h2>
           <dl className="numbers">
-            <div><dt>Deals won, 90 days</dt><dd>{pct(r.conversion.rate)}</dd><small>{r.conversion.won} won, {r.conversion.lost} lost</small></div>
+            <div><dt>{MANY.deal} won, 90 days</dt><dd>{pct(r.conversion.rate)}</dd><small>{r.conversion.won} won, {r.conversion.lost} lost</small></div>
             <div><dt>Days to win</dt><dd>{r.velocity.average_days ?? '—'}</dd><small>average, 90 days</small></div>
             <div><dt>Tasks finished, 30 days</dt><dd>{pct(r.task_completion.rate)}</dd><small>{r.task_completion.completed} of {r.task_completion.due} due</small></div>
           </dl>

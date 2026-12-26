@@ -1,7 +1,7 @@
 import { X } from 'lucide-react';
 import type { Json, Obj } from '../api';
-import { type Field, NAME } from '../lib';
-import { Input, RecordPicker, useApp } from '../ui';
+import { type Field, low } from '../lib';
+import { Input, RecordPicker, StagePick, useApp } from '../ui';
 
 export type Group = { all: boolean; rules: (Rule | Group)[] };
 export type Rule = { field: string; op: string; value?: any; title?: string };
@@ -15,7 +15,7 @@ const opsFor = (t: string) => (t === 'linked' || t === 'segment' ? [['eq', 'is']
 
 const extra = (key: string, label: string, type: string): Field => ({ key, label, type, options: [], standard: true, read_only: false });
 export function filterFields(object: Obj, fields: Field[]): Field[] {
-  const linked = (['contact', 'company', 'deal'] as Obj[]).filter((o) => o !== object && object !== 'task').map((o) => extra(`linked:${o}`, `Linked ${NAME[o].toLowerCase()}`, 'linked'));
+  const linked = (['contact', 'company', 'deal'] as Obj[]).filter((o) => o !== object && object !== 'task').map((o) => extra(`linked:${o}`, `Linked ${low(o)}`, 'linked'));
   const segment = { ...extra('segment:', 'Segment', 'segment') };
   return [...fields, ...linked, ...(object === 'task' ? [] : [segment]), extra('created_at', 'Added on', 'datetime'), extra('updated_at', 'Last changed', 'datetime'), ...(object === 'task' ? [] : [extra('last_activity_at', 'Last contacted', 'datetime')])];
 }
@@ -43,7 +43,7 @@ export function FilterBuilder({ object, group, set, inner }: { object: Obj; grou
             <select aria-label="Field" value={r.field} onChange={(e) => { const n = fields.find((x) => x.key === e.target.value)!; put(i, { field: n.key, op: opsFor(n.type)[0][0] }); }}>{fields.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}</select>
             <select aria-label="Comparison" value={r.op} onChange={(e) => put(i, { ...r, op: e.target.value, value: e.target.value.endsWith('_days') !== days ? undefined : r.value })}>{opsFor(f.type).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
             {!NONE.has(r.op) && (f.type === 'segment' ? <select aria-label="Segment" value={r.value ?? ''} onChange={(e) => put(i, { ...r, value: e.target.value })}><option value="">Choose</option>{schema.segments.filter((s) => s.object === object).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select> : f.type === 'linked' ? <RecordPicker object={f.key.slice(7) as Obj} value={r.value} title={r.title} onPick={(x) => put(i, { ...r, value: x?.id, title: x?.title })} />
-              : <Input field={{ ...f, type: days ? 'number' : f.type === 'datetime' ? 'date' : ['longtext', 'email', 'phone', 'url', 'list'].includes(f.type) ? 'text' : f.type }} value={r.value} onChange={(v) => put(i, { ...r, value: v })} />)}
+              : f.type === 'stage' ? <StagePick aria-label={f.label} value={r.value} onChange={(v) => put(i, { ...r, value: v })} /> : <Input field={{ ...f, type: days ? 'number' : f.type === 'datetime' ? 'date' : ['longtext', 'email', 'phone', 'url', 'list'].includes(f.type) ? 'text' : f.type }} value={r.value} onChange={(v) => put(i, { ...r, value: v })} />)}
             <button type="button" className="icon" aria-label="Remove rule" onClick={() => put(i, null)}><X size={16} /></button>
           </div>);
       })}

@@ -44,7 +44,9 @@ insert into crm.settings values
   ('require_second_step', 'true'),
   -- Classes of bot changes that save right away. Deleting, merging and big batches always wait.
   ('approval', '{"details":"auto","notes":"auto","tasks":"auto","links":"auto","structure":"auto"}'),
-  ('bulk_limit', '10');
+  ('bulk_limit', '10'),
+  -- What the owner calls things: {"deal": {"one": "Project", "many": "Projects"}}. Screens only; the API keeps its own words.
+  ('names', '{}');
 
 -- ---------------------------------------------------------------- pipelines
 create table crm.pipelines (
@@ -341,6 +343,64 @@ create table crm.imports (
   columns jsonb not null, map jsonb not null, summary jsonb not null,
   created_by text not null,
   created_at timestamptz not null default now()
+);
+
+-- ---------------------------------------------------------------- workflows
+-- When something happens to a record, a list of steps runs for it. See 20261226220400_workflows.sql.
+create table crm.workflows (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (btrim(name) <> ''),
+  object text not null check (object in ('contact', 'company', 'deal', 'task')),
+  trigger jsonb not null,
+  steps jsonb not null,
+  again boolean not null default false, -- may the same record go through it more than once?
+  state text not null default 'draft' check (state in ('draft', 'active', 'paused')),
+  why text, -- set when the CRM paused it by itself
+  active_since timestamptz,
+  created_by text not null default 'system',
+  created_at timestamptz not null default now(),
+  archived_at timestamptz
+);
+create unique index workflows_name on crm.workflows (lower(name)) where archived_at is null;
+-- Who matched the last time we looked, so that only a record that starts to match sets it off.
+create table crm.workflow_inside (
+  workflow_id uuid not null references crm.workflows(id),
+  record_id uuid not null,
+  primary key (workflow_id, record_id)
+);
+-- One record going through one workflow. It carries its own remaining steps, so editing the workflow does not disturb it.
+create table crm.workflow_runs (
+  id bigint generated always as identity primary key,
+  workflow_id uuid not null references crm.workflows(id),
+  record_id uuid not null,
+  state text not null default 'running' check (state in ('running', 'done', 'failed', 'stopped')),
+  rest jsonb not null,
+  due_at timestamptz not null default now(),
+  existing boolean not null default false, -- the owner chose to start it for records that already matched
+  depth int not null default 0, -- how many workflows set each other off before this one
+  started_at timestamptz not null default now(),
+  ended_at timestamptz
+);
+create index on crm.workflow_runs (due_at) where state = 'running';
+create index on crm.workflow_runs (workflow_id, record_id);
+create unique index workflow_runs_one on crm.workflow_runs (workflow_id, record_id) where state = 'running';
+create table crm.workflow_log (
+  id bigint generated always as identity primary key,
+  run_id bigint not null references crm.workflow_runs(id),
+  at timestamptz not null default now(),
+  step text not null, result text not null,
+  change_id uuid
+);
+create index on crm.workflow_log (run_id);
+-- What a workflow asks a bot to take over.
+create table crm.handoffs (
+  id uuid primary key default gen_random_uuid(),
+  run_id bigint not null references crm.workflow_runs(id),
+  bot_id uuid references crm.bots(id), -- empty: whichever bot asks first
+  object text not null, record_id uuid not null,
+  message text not null,
+  created_at timestamptz not null default now(),
+  done_at timestamptz, done_by text, reply text
 );
 
 -- ---------------------------------------------------------------- the owner's own screen setup
