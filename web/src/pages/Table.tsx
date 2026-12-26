@@ -63,7 +63,7 @@ export function TablePage({ object, query, views }: { object: Obj; query: URLSea
               if (edit?.id === r.id && edit!.key === f.key) return <td key={f.key} className="editing"><form onSubmit={(e) => { e.preventDefault(); void store(); }} onKeyDown={(e) => e.key === 'Escape' && setEdit(null)}><Input field={f} value={edit!.v} row={r} autoFocus onChange={(v) => setEdit({ ...edit!, v })} /><button className="main">Save</button><button type="button" onClick={() => setEdit(null)}>Cancel</button></form></td>;
               return <td key={f.key} className={can ? 'can' : undefined} tabIndex={can ? 0 : undefined} title={can ? 'Double-click or press Enter to edit' : undefined}
                 onDoubleClick={() => can && setEdit({ id: r.id, key: f.key, v: r[f.key] })} onKeyDown={(e) => { if (can && e.key === 'Enter' && e.target === e.currentTarget) { e.preventDefault(); setEdit({ id: r.id, key: f.key, v: r[f.key] }); } }}>
-                {f.type === 'extra' ? (x && typeof x === 'object' ? <a href={hrefOf(x.object, x.id)}>{x.title}</a> : x ?? '') : f.key === 'last_activity_at' ? <Value field={f} value={x} /> : <Value field={f} value={r[f.key]} row={r} />}</td>;
+                {f.type === 'extra' ? (x && typeof x === 'object' ? <a href={hrefOf(x.object, x.id)}>{x.title}</a> : x ?? '') : <Value field={f} value={r[f.key]} row={r} />}</td>;
             })}</tr>))}</tbody>
       </table></div>}
       {data && !data.total && <Empty>{n || dq ? 'Nothing matches.' : `No ${PLURAL[object]} yet.`}</Empty>}

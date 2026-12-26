@@ -28,7 +28,8 @@ enable_signup = false
 minimum_password_length = 12
 
 [auth.email]
-enable_signup = false
+# Email sign-in itself. New accounts stay off through [auth] enable_signup above.
+enable_signup = true
 
 [auth.mfa.totp]
 enroll_enabled = true

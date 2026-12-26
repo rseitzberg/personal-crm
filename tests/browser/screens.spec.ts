@@ -1,0 +1,97 @@
+import { type Page, expect, test } from '@playwright/test';
+
+let errors: string[];
+test.beforeEach(async ({ page }) => {
+  errors = []; page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await page.goto('/'); await expect(page.getByRole('heading', { name: 'Open deals' })).toBeVisible({ timeout: 45_000 });
+});
+test.afterEach(() => expect(errors).toEqual([]));
+const go = (page: Page, h: string) => page.evaluate((x) => { location.hash = x; }, h);
+const toast = (page: Page, t: string) => expect(page.locator('.toasts')).toContainText(t);
+const openContact = async (page: Page, name: string) => { await go(page, '/contacts'); await page.getByRole('link', { name, exact: true }).click(); await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible(); };
+
+test('no screen is wider than the window', async ({ page }) => {
+  for (const h of ['/', '/contacts', '/companies', '/deals', '/deals?as=table', '/tasks', '/review', '/settings/fields', '/settings/pipelines', '/settings/bots', '/settings/general']) {
+    await go(page, h); await expect(page.locator('main h1')).toBeVisible(); await page.waitForTimeout(150);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), h).toBeLessThanOrEqual(0);
+  }
+});
+
+test('add a contact, edit it, note a call, and undo', async ({ page }) => {
+  await go(page, '/contacts'); await page.getByRole('button', { name: 'New contact' }).click();
+  await page.getByLabel('First name').fill('Nora'); await page.getByLabel('Last name').fill('Vance'); await page.getByLabel('Phone').fill('312 555 0177');
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Nora Vance' })).toBeVisible();
+  await page.getByRole('button', { name: 'Edit email' }).click(); await page.getByLabel('Email', { exact: true }).fill('nora@vance.example'); await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('.props')).toContainText('nora@vance.example');
+  await page.getByRole('button', { name: 'Log call' }).click(); await page.getByLabel('What happened').fill('Wants a quote'); await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('.timeline')).toContainText('Wants a quote');
+  await page.locator('.toast', { hasText: 'Added to the timeline' }).getByRole('button', { name: 'Undo' }).click();
+  await expect(page.locator('.timeline')).not.toContainText('Wants a quote');
+});
+
+test('link a company, make a new one from the card, and unlink', async ({ page }) => {
+  await openContact(page, 'Sofia Marek');
+  const box = page.locator('.right section', { hasText: 'Companies' }).first();
+  await box.getByRole('button', { name: 'Add' }).click(); await box.getByRole('searchbox').fill('Lakeside'); await box.getByRole('button', { name: /Lakeside Diner/ }).click();
+  await expect(box.getByRole('link', { name: 'Lakeside Diner' })).toBeVisible(); await expect(box).toContainText('Primary');
+  await box.getByRole('button', { name: 'Add' }).click(); await box.getByRole('searchbox').fill('Marek Books'); await box.getByRole('button', { name: /as a new company/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(box.getByRole('link', { name: 'Marek Books' })).toBeVisible();
+  await box.getByRole('button', { name: 'Unlink Lakeside Diner' }).click();
+  await expect(box.getByRole('link', { name: 'Lakeside Diner' })).toBeHidden();
+});
+
+test('search, sort, filter with a group, save and pin a view, edit in the table', async ({ page, isMobile }) => {
+  await go(page, '/contacts'); const rows = page.locator('.grid tbody tr');
+  await page.getByLabel('Search contacts').fill('whitcombe'); await expect(rows).toHaveCount(2); await page.getByLabel('Search contacts').fill(''); await expect(rows).toHaveCount(7);
+  await page.getByRole('button', { name: 'Name' }).click(); await page.getByRole('button', { name: /^Name/ }).click(); await expect(rows.first()).toContainText('Tom');
+  await page.getByRole('button', { name: 'Filter' }).click(); await page.getByRole('button', { name: 'Add rule' }).click();
+  await page.getByLabel('Field').selectOption('lifecycle_stage'); await page.locator('.rule select').nth(2).selectOption('lead'); await expect(rows).toHaveCount(2);
+  await page.getByLabel('Match').selectOption('any'); await page.getByRole('button', { name: 'Add group' }).click();
+  await page.locator('.filter.inner').getByLabel('Field').selectOption('linked:company'); await page.locator('.filter.inner').getByRole('searchbox').fill('Lakeside'); await page.locator('.filter.inner').getByRole('button', { name: /Lakeside/ }).click();
+  await expect(rows).toHaveCount(3);
+  await page.getByRole('button', { name: 'Save view' }).click(); await page.getByLabel('Name', { exact: true }).fill('My leads'); await page.getByLabel('Pin it to the menu').check(); await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('button', { name: 'My leads' })).toHaveAttribute('aria-pressed', 'true'); await expect(rows).toHaveCount(3);
+  if (!isMobile) await expect(page.locator('.pins')).toContainText('My leads');
+  const cell = page.locator('tr', { hasText: 'Tom Adeyemi' }).locator('td.can', { hasText: 'Founder' });
+  await cell.focus(); await cell.press('Enter'); await page.locator('.editing input').fill('Owner'); await page.locator('.editing input').press('Enter');
+  await expect(page.locator('tr', { hasText: 'Tom Adeyemi' })).toContainText('Owner');
+});
+
+test('move a deal by the menu and by dragging', async ({ page, isMobile }) => {
+  await go(page, '/deals'); const stage = (n: string) => page.getByRole('region', { name: n, exact: true });
+  await page.getByLabel('Move Boiler replacement').selectOption({ label: 'Won' }); await expect(stage('Won')).toContainText('Boiler replacement');
+  if (isMobile) return;
+  await stage('Contacted').locator('li').dragTo(stage('Meeting booked')); await expect(stage('Meeting booked')).toContainText('District maintenance contract');
+});
+
+test('a bot\'s task shows why and what to say, and finishing it reaches the timeline', async ({ page }) => {
+  await go(page, '/tasks'); await page.getByRole('link', { name: 'Call Priya about the maintenance contract' }).click();
+  const d = page.getByRole('dialog'); await expect(d).toContainText('settles contracts a week ahead'); await expect(d).toContainText('88-unit survey');
+  await d.getByLabel('How did it go?').selectOption('voicemail'); await d.getByLabel('Notes').fill('Left a message'); await d.getByRole('button', { name: 'Finish task' }).click();
+  await toast(page, 'Task done'); await openContact(page, 'Priya Lindqvist'); await expect(page.locator('.timeline')).toContainText('Left a message');
+  await go(page, '/tasks'); await page.getByLabel('Finish: Pick up the borrowed ladder from Ana').click(); await expect(page.locator('.tasks > li')).toHaveCount(1);
+});
+
+test('review: edit then approve, reject with a note, undo', async ({ page }) => {
+  await go(page, '/review'); const merge = page.locator('.change', { hasText: 'household' }), batch = page.locator('.change', { hasText: 'Twelve school' });
+  await expect(merge).toContainText('Merge away contact Ben Whitcombe'); await merge.getByLabel('Note to the bot').fill('They are two people'); await merge.getByRole('button', { name: 'Reject' }).click(); await expect(merge).toBeHidden();
+  await batch.getByRole('button', { name: 'Edit first' }).click(); const d = page.getByRole('dialog');
+  await d.getByLabel('name').first().fill('Alder Valley School District'); await d.getByRole('button', { name: 'Leave this step out' }).last().click(); await d.getByRole('button', { name: 'Approve these' }).click();
+  await toast(page, 'Approved and saved'); await go(page, '/companies'); await expect(page.locator('.grid tbody tr')).toHaveCount(15); await expect(page.locator('.grid')).toContainText('Alder Valley');
+  await go(page, '/review'); await page.getByRole('button', { name: 'From bots' }).click(); await expect(page.locator('.change', { hasText: 'two people' })).toContainText('rejected');
+  await batch.getByRole('button', { name: 'Undo' }).click(); await expect(batch).toContainText('undone'); await go(page, '/companies'); await expect(page.locator('.grid tbody tr')).toHaveCount(4);
+});
+
+test('settings: a new field, a new stage, a bot key shown once', async ({ page }) => {
+  await go(page, '/settings/fields'); await page.getByRole('button', { name: 'New field' }).click();
+  await page.getByLabel('Name', { exact: true }).fill('Shirt size'); await page.getByLabel('Kind').selectOption('enum'); await page.getByLabel('Options, one per line').fill('Small\nLarge'); await page.getByRole('button', { name: 'Save' }).click();
+  await openContact(page, 'Tom Adeyemi'); await page.getByRole('button', { name: 'Show empty fields' }).click(); await page.getByRole('button', { name: 'Edit shirt size' }).click(); await page.getByLabel('Shirt size').selectOption({ label: 'Large' }); await page.locator('.prop').getByRole('button', { name: 'Save' }).click(); await expect(page.locator('.props')).toContainText('Large');
+  await go(page, '/settings/pipelines'); await page.getByLabel('New stage in Sales').fill('Site visit'); await page.locator('.box').first().getByRole('button', { name: 'Add stage' }).click(); await go(page, '/deals'); await expect(page.getByRole('region', { name: 'Site visit' })).toBeAttached();
+  await go(page, '/settings/bots'); await page.getByLabel('Name of the bot').fill('Helper'); await page.getByRole('button', { name: 'Make a key' }).click(); await expect(page.locator('.key')).toHaveText(/^crm_.{20,}/); await page.getByRole('button', { name: 'Done' }).click(); await expect(page.locator('.key')).toBeHidden(); await expect(page.locator('.order')).toContainText('Helper');
+});
+
+test('search everything', async ({ page }) => {
+  await page.getByLabel('Search everything').fill('brandt'); await page.locator('.top').getByRole('link', { name: /Luis Brandt/ }).click(); await expect(page.getByRole('heading', { name: 'Luis Brandt' })).toBeVisible();
+});

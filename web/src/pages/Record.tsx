@@ -9,9 +9,10 @@ import { Timeline } from './Timeline';
 const ENDS: Obj[] = ['contact', 'company', 'deal'];
 export function RecordPage({ object, id }: { object: Obj; id: string }) {
   const { data, error } = useRead('record', { object, id }), { schema, save } = useApp();
-  const [doing, setDoing] = useState<'note' | 'call' | 'email' | 'meeting' | 'task' | 'merge' | null>(null);
+  const [full, setFull] = useState(false), [doing, setDoing] = useState<'note' | 'call' | 'email' | 'meeting' | 'task' | 'merge' | null>(null);
   if (!data) return <Problem text={error} />;
   const r = data.record as Json, rid = r.id as string;
+  const fields = schema.fields[object].filter((f) => full || ['email', 'phone'].includes(f.key) || (r[f.key] != null && r[f.key] !== '' && !(Array.isArray(r[f.key]) && !r[f.key].length)));
   const task = { [`${object}_id`]: rid, links_: { [object]: { title: r.title_ } } };
   return (
     <>
@@ -28,8 +29,9 @@ export function RecordPage({ object, id }: { object: Obj; id: string }) {
             <button onClick={() => setDoing('note')}>Add note</button><button onClick={() => setDoing('task')}>Add task</button>
             <button onClick={() => setDoing('call')}>Log call</button><button onClick={() => setDoing('email')}>Log email</button><button onClick={() => setDoing('meeting')}>Log meeting</button>
           </div>
-          <dl className="props">{schema.fields[object].map((f) => <Prop key={f.key} f={f} object={object} r={r} />)}</dl>
+          <dl className="props">{fields.map((f) => <Prop key={f.key} f={f} object={object} r={r} />)}</dl>
           <div className="actions">
+            <button aria-expanded={full} onClick={() => setFull(!full)}>{full ? 'Hide empty fields' : 'Show empty fields'}</button>
             {object !== 'deal' && <button onClick={() => setDoing('merge')}>Merge with another</button>}
             {!r.archived_at && <button onClick={async () => { if (await save([{ op: 'archive', object, id: rid }], `${NAME[object]} archived`)) go(`#/${PLURAL[object]}`); }}>Archive</button>}
           </div>

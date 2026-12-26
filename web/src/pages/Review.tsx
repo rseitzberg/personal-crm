@@ -13,7 +13,7 @@ function Row({ r }: { r: Json }) {
   const name = r.title ?? a.title ?? a.name ?? a.label ?? ([a.first_name, a.last_name].filter(Boolean).join(' ') || a.email || a.kind || '');
   const verb = !r.before ? 'Add' : !r.after ? 'Remove' : a.merged_into && !b.merged_into ? 'Merge away' : a.archived_at && !b.archived_at ? 'Archive' : !a.archived_at && b.archived_at ? 'Bring back' : 'Change';
   const say = (k: string, v: any) => { const f = obj && schema.fields[obj].find((x: Field) => x.key === k); return v == null || v === '' || (Array.isArray(v) && !v.length) ? '' : f ? show(f, v, schema) || (f.type === 'record' ? 'linked' : String(v)) : typeof v === 'object' ? JSON.stringify(v) : String(v); };
-  const keys = ['Remove', 'Archive', 'Merge away'].includes(verb) || r.tbl === 'links' ? [] : [...new Set([...Object.keys(b), ...Object.keys(a)])].filter((k) => !HIDE.has(k) && JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null) && (say(k, a[k]) || say(k, b[k])));
+  const keys = ['Remove', 'Archive', 'Merge away'].includes(verb) || r.tbl === 'links' ? [] : [...new Set([...Object.keys(b), ...Object.keys(a)])].filter((k) => !HIDE.has(k) && (r.before || !['name', 'title', 'first_name', 'last_name', 'label'].includes(k)) && JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null) && (say(k, a[k]) || say(k, b[k])));
   return (
     <li><b>{verb} {WORD[r.tbl] ?? 'record'}</b> {obj && r.before ? <a href={hrefOf(obj, r.id)}>{name}</a> : name}
       {keys.length > 0 && <dl className="diff">{keys.map((k) => <div key={k}><dt>{(obj && schema.fields[obj].find((f) => f.key === k)?.label) ?? k.replaceAll('_', ' ')}</dt><dd>{r.before && <><del>{say(k, b[k]) || 'empty'}</del> </>}<ins>{say(k, a[k]) || 'empty'}</ins></dd></div>)}</dl>}</li>);
@@ -67,7 +67,7 @@ export function Review({ id }: { id?: string }) {
   if (id) return <><p className="crumb"><a href="#/review">Review</a></p><h1>One change</h1><ul className="changes"><Change id={id} open /></ul></>;
   return (
     <>
-      <h1>Review</h1>
+      <header className="page"><h1>Review</h1></header>
       <div className="tabs" role="group" aria-label="Show">{[['open', 'Waiting for you'], ['bots', 'From bots'], ['all', 'Everything'], ['dups', 'Possible duplicates']].map(([k, n]) => <button key={k} aria-pressed={k === tab} onClick={() => setTab(k)}>{n}</button>)}</div>
       <Problem text={error} />
       {tab === 'dups' ? <><ul className="plain">{dups?.map((d) => <li key={d.a.id + d.b.id}><a href={hrefOf(d.object, d.a.id)}>{d.a.title}</a> and <a href={hrefOf(d.object, d.b.id)}>{d.b.title}</a> <small>{d.why}</small></li>)}</ul>{dups && !dups.length && <Empty>No duplicates found.</Empty>}</>
