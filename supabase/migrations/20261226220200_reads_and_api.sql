@@ -355,24 +355,28 @@ begin
 end $$;
 
 -- ================================================================ the doors
+-- Who is asking, as Supabase passes it on. Our role has no access to the auth schema.
+create function crm.jwt() returns jsonb language sql stable set search_path = '' as $$ select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;
+create function crm.uid() returns uuid language sql stable set search_path = '' as $$ select nullif(crm.jwt() ->> 'sub', '')::uuid $$;
+
 -- The one place that decides who counts as the owner. A shared sign-in with other apps, or a
 -- different second step, changes this function and nothing else.
 create function crm.is_owner() returns boolean language sql stable security definer set search_path = '' as $$
-  select exists (select 1 from crm.owners where user_id = auth.uid())
+  select exists (select 1 from crm.owners where user_id = crm.uid())
     -- a bot signed in through OAuth carries the owner's user id; it is still a bot
-    and auth.jwt() ->> 'client_id' is null
-    and (crm.setting('require_second_step') <> 'true'::jsonb or coalesce(auth.jwt() ->> 'aal', '') = 'aal2') $$;
+    and crm.jwt() ->> 'client_id' is null
+    and (crm.setting('require_second_step') <> 'true'::jsonb or coalesce(crm.jwt() ->> 'aal', '') = 'aal2') $$;
 
 create function crm.need_owner() returns text language plpgsql stable security definer set search_path = '' as $$
 begin
   if not crm.is_owner() then raise exception 'not_owner' using errcode = '42501'; end if;
-  return (select name from crm.owners where user_id = auth.uid());
+  return (select name from crm.owners where user_id = crm.uid());
 end $$;
 
 -- What the sign-in screen needs before the second step is done.
 create function crm_api.whoami() returns jsonb language sql stable security definer set search_path = '' as $$
   select jsonb_build_object('owner', crm.is_owner(),
-    'needs_second_step', exists (select 1 from crm.owners where user_id = auth.uid()) and not crm.is_owner()) $$;
+    'needs_second_step', exists (select 1 from crm.owners where user_id = crm.uid()) and not crm.is_owner()) $$;
 
 create function crm_api.read(action text, args jsonb default '{}') returns jsonb language plpgsql stable security definer set search_path = '' as $$
 begin
@@ -388,14 +392,14 @@ begin
   end case;
 end $$;
 
-create function crm_api.write(ops jsonb, meta jsonb default '{}') returns jsonb language plpgsql security definer set search_path = '' set statement_timeout = '110s' as $$
+create function crm_api.write(ops jsonb, meta jsonb default '{}') returns jsonb language plpgsql security definer set search_path = '' set statement_timeout = '30s' as $$
 declare who text := crm.need_owner();
 begin return crm.summary(crm.submit('owner', who, null, ops, meta - 'source_ref')); end $$;
 
-create function crm_api.decide(id uuid, approve boolean, note text default null, ops jsonb default null) returns jsonb language plpgsql security definer set search_path = '' set statement_timeout = '110s' as $$
+create function crm_api.decide(id uuid, approve boolean, note text default null, ops jsonb default null) returns jsonb language plpgsql security definer set search_path = '' set statement_timeout = '30s' as $$
 begin perform crm.need_owner(); return crm.summary(crm.decide(id, approve, note, ops)); end $$;
 
-create function crm_api.undo(id uuid) returns jsonb language plpgsql security definer set search_path = '' set statement_timeout = '110s' as $$
+create function crm_api.undo(id uuid) returns jsonb language plpgsql security definer set search_path = '' set statement_timeout = '30s' as $$
 declare who text := crm.need_owner();
 begin return crm.summary(crm.undo(id, who)); end $$;
 
@@ -436,7 +440,7 @@ end $$;
 
 -- The bots' only door. The key is the whole identity: 244 random bits, stored as a hash.
 -- There is no action here to approve, undo, make keys or change settings.
-create function crm_api.bot(key text, action text, args jsonb default '{}') returns jsonb language plpgsql security definer set search_path = '' set statement_timeout = '110s' as $$
+create function crm_api.bot(key text, action text, args jsonb default '{}') returns jsonb language plpgsql security definer set search_path = '' set statement_timeout = '30s' as $$
 declare b crm.bots; c crm.changes; r jsonb;
 begin
   select * into b from crm.bots where token_hash = encode(sha256(convert_to(coalesce(key, ''), 'utf8')), 'hex') and revoked_at is null;

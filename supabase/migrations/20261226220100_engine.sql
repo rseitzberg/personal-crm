@@ -25,9 +25,9 @@ create function crm.phone_keys(p text[]) returns text[] language sql immutable s
 $$ select coalesce(array_agg(crm.phone_key(x)), '{}') from unnest(p) x $$;
 
 -- Looking for a match must stay quick with thousands of contacts.
-create index on crm.contacts using gin (more_emails);
+create index on crm.contacts using gin (more_emails) with (fastupdate = off); -- or each lookup reads the whole waiting list
 create index on crm.contacts (crm.phone_key(phone));
-create index on crm.contacts using gin (crm.phone_keys(more_phones));
+create index on crm.contacts using gin (crm.phone_keys(more_phones)) with (fastupdate = off);
 create index on crm.contacts (lower(first_name), lower(last_name));
 create index on crm.companies (crm.phone_key(phone));
 create index on crm.companies (lower(name));
@@ -356,6 +356,7 @@ begin
 end $$;
 
 -- Who a new record might already be. Exact matches only; the caller decides what to do.
+-- One lookup per index, so that this stays quick with thousands of records.
 create function crm.matches(object text, vals jsonb) returns table (id uuid, title text, why text) language plpgsql stable set search_path = '' as $$
 declare em text := lower(btrim(vals ->> 'email')); ph text := crm.phone_key(vals ->> 'phone'); dom text;
   fn text := lower(btrim(vals ->> 'first_name')); ln text := lower(btrim(vals ->> 'last_name'));
@@ -365,17 +366,21 @@ begin
         case when em is not null and (c.email = em or c.more_emails @> array[em]) then 'email'
              when ph is not null and (crm.phone_key(c.phone) = ph or crm.phone_keys(c.more_phones) @> array[ph]) then 'phone'
              else 'name' end
-      from crm.contacts c where c.archived_at is null and (
-        (em is not null and (c.email = em or c.more_emails @> array[em]))
-        or (length(ph) >= 7 and (crm.phone_key(c.phone) = ph or crm.phone_keys(c.more_phones) @> array[ph]))
-        or (fn is not null and ln is not null and lower(c.first_name) = fn and lower(c.last_name) = ln))
+      from crm.contacts c where c.archived_at is null and c.id in (
+        select x.id from crm.contacts x where x.email = em
+        union select x.id from crm.contacts x where x.more_emails @> array[em] and em is not null
+        union select x.id from crm.contacts x where crm.phone_key(x.phone) = ph and length(ph) >= 7
+        union select x.id from crm.contacts x where crm.phone_keys(x.more_phones) @> array[ph] and length(ph) >= 7
+        union select x.id from crm.contacts x where lower(x.first_name) = fn and lower(x.last_name) = ln)
       limit 20;
   elsif object = 'company' then
     dom := coalesce(crm.clean_domain(vals ->> 'domain'), crm.clean_domain(vals ->> 'website'));
     return query select c.id, c.name, case when dom is not null and c.domain = dom then 'domain'
              when ph is not null and crm.phone_key(c.phone) = ph then 'phone' else 'name' end
-      from crm.companies c where c.archived_at is null and (c.domain = dom
-        or (length(ph) >= 7 and crm.phone_key(c.phone) = ph) or lower(c.name) = lower(btrim(vals ->> 'name')))
+      from crm.companies c where c.archived_at is null and c.id in (
+        select x.id from crm.companies x where x.domain = dom and x.archived_at is null
+        union select x.id from crm.companies x where crm.phone_key(x.phone) = ph and length(ph) >= 7
+        union select x.id from crm.companies x where lower(x.name) = lower(btrim(vals ->> 'name')))
       limit 20;
   end if;
 end $$;
@@ -383,27 +388,24 @@ end $$;
 -- The one record an upsert should update, or null to create. Never guesses between two.
 create function crm.find_match(object text, vals jsonb) returns uuid language plpgsql stable set search_path = '' as $$
 declare ids uuid[]; w text; fn text := lower(btrim(vals ->> 'first_name')); ln text := lower(btrim(vals ->> 'last_name'));
-  order_by text[] := case object when 'contact' then array['email', 'phone'] else array['domain', 'phone', 'name'] end;
+  no_domain boolean := coalesce(crm.clean_domain(vals ->> 'domain'), crm.clean_domain(vals ->> 'website')) is null;
 begin
-  if object not in ('contact', 'company') then return null; end if;
-  foreach w in array order_by loop
-    if object = 'contact' then
-      -- a shared address or phone with a different name is a different person
-      select array_agg(m.id) into ids from crm.matches(object, vals) m join crm.contacts c on c.id = m.id
-        where m.why = w and (fn is null or c.first_name is null or lower(c.first_name) = fn)
-          and (ln is null or c.last_name is null or lower(c.last_name) = ln);
-    else
-      -- companies that share a phone or a name but have different domains are different companies
-      select array_agg(m.id) into ids from crm.matches(object, vals) m join crm.companies c on c.id = m.id
-        where m.why = w and (w = 'domain' or c.domain is null
-          or coalesce(crm.clean_domain(vals ->> 'domain'), crm.clean_domain(vals ->> 'website')) is null);
-    end if;
-    if cardinality(ids) = 1 then return ids[1]; end if;
-    if cardinality(ids) > 1 then
-      raise exception 'ambiguous_match: % records share this %. Give the id of the one you mean: %', cardinality(ids), w, array_to_string(ids, ', ');
-    end if;
-  end loop;
-  return null;
+  if object = 'contact' then
+    -- a shared address or phone with a different name is a different person
+    select m.why, array_agg(m.id) into w, ids from crm.matches(object, vals) m join crm.contacts c on c.id = m.id
+      where m.why in ('email', 'phone') and (fn is null or c.first_name is null or lower(c.first_name) = fn)
+        and (ln is null or c.last_name is null or lower(c.last_name) = ln)
+      group by m.why order by m.why limit 1;
+  elsif object = 'company' then
+    -- companies that share a phone or a name but have different domains are different companies
+    select m.why, array_agg(m.id) into w, ids from crm.matches(object, vals) m join crm.companies c on c.id = m.id
+      where m.why = 'domain' or c.domain is null or no_domain
+      group by m.why order by array_position(array['domain', 'phone', 'name'], m.why) limit 1;
+  end if;
+  if cardinality(ids) > 1 then
+    raise exception 'ambiguous_match: % records share this %. Give the id of the one you mean: %', cardinality(ids), w, array_to_string(ids, ', ');
+  end if;
+  return ids[1];
 end $$;
 
 create function crm.set_link(a_obj text, a_id uuid, b_obj text, b_id uuid, prim boolean) returns uuid language plpgsql set search_path = '' as $$
@@ -413,15 +415,15 @@ begin
   o := case 'company' when a_obj then a_id when b_obj then b_id end;
   d := case 'deal' when a_obj then a_id when b_obj then b_id end;
   if num_nonnulls(c, o, d) <> 2 then raise exception 'bad_link: link a contact, company or deal to one of a different kind'; end if;
-  select id into lid from crm.links where contact_id is not distinct from c and company_id is not distinct from o and deal_id is not distinct from d;
+  select id into lid from crm.links where (contact_id = c or deal_id = d) and contact_id is not distinct from c and company_id is not distinct from o and deal_id is not distinct from d;
   -- the first company of a contact, and the first company or contact of a deal, is its primary one
   if prim is null and lid is null then
-    prim := not exists (select 1 from crm.links where is_primary and
+    prim := not exists (select 1 from crm.links where (contact_id = c or deal_id = d) and is_primary and
       case when d is null then contact_id = c and company_id is not null
            else deal_id = d and (company_id is not null) = (o is not null) end);
   end if;
   if prim then
-    update crm.links set is_primary = false where is_primary and id is distinct from lid and
+    update crm.links set is_primary = false where (contact_id = c or deal_id = d) and is_primary and id is distinct from lid and
       case when d is null then contact_id = c and company_id is not null
            else deal_id = d and (company_id is not null) = (o is not null) end;
   end if;

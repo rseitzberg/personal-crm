@@ -177,7 +177,8 @@ begin
   if vals <> '{}' then perform crm.save(obj, rid, vals, '{}'); end if;
 end $$;
 
-create function crm.run_import(op jsonb) returns jsonb language plpgsql set search_path = '' as $$
+-- The tables grow while this runs, so the planner's idea of their size is out of date; without these settings it reads them whole for every row.
+create function crm.run_import(op jsonb) returns jsonb language plpgsql set search_path = '' set enable_seqscan = off set enable_hashjoin = off set enable_mergejoin = off as $$
 declare cols jsonb := op -> 'columns'; m jsonb := op -> 'map'; keep jsonb := op -> 'keep'; upd boolean := coalesce((op ->> 'update_existing')::boolean, true);
   nm text := coalesce(nullif(btrim(op ->> 'name'), ''), 'Import of ' || to_char(crm.today(), 'YYYY-MM-DD')); iid uuid := gen_random_uuid();
   targets text[]; heads jsonb := '{}'; t text; o text; k text; f crm.fields; i int; n int; line int; r jsonb; v text; cv jsonb; ov jsonb; note text; parts text[];
@@ -186,7 +187,7 @@ declare cols jsonb := op -> 'columns'; m jsonb := op -> 'map'; keep jsonb := op 
 begin
   if jsonb_typeof(cols) is distinct from 'array' or jsonb_typeof(op -> 'rows') is distinct from 'array' then raise exception 'bad_import: send columns (headings) and rows (lists of values)'; end if;
   if jsonb_array_length(op -> 'rows') = 0 then raise exception 'bad_import: there are no rows'; end if;
-  if jsonb_array_length(op -> 'rows') > 5000 then raise exception 'too_many: at most 5000 rows at a time'; end if;
+  if jsonb_array_length(op -> 'rows') > 2000 then raise exception 'too_many: at most 2000 rows at a time'; end if;
   if m is null or jsonb_typeof(m) = 'null' then m := crm.guess_map(cols);
   elsif jsonb_typeof(m) = 'object' then select jsonb_agg(m -> x order by z) into m from jsonb_array_elements_text(cols) with ordinality q(x, z); end if;
   n := jsonb_array_length(cols);

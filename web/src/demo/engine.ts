@@ -327,7 +327,7 @@ export function createEngine(ownerId: string) {
   function runImport(op: Op): Json {
     const cols = op.columns as string[], rows = op.rows as any[][], update = op.update_existing ?? true, name = op.name?.trim() || `Import of ${today()}`;
     if (!Array.isArray(cols) || !Array.isArray(rows)) fail('bad_import: send columns (headings) and rows (lists of values)');
-    if (!rows.length) fail('bad_import: there are no rows'); if (rows.length > 5000) fail('too_many: at most 5000 rows at a time');
+    if (!rows.length) fail('bad_import: there are no rows'); if (rows.length > 2000) fail('too_many: at most 2000 rows at a time');
     const map: (string | null)[] = !op.map ? guessMap(cols) : Array.isArray(op.map) ? op.map : cols.map((c) => op.map[c] ?? null), used = map.filter(Boolean) as string[];
     for (const t of used) {
       const [o, k] = t.split('.'), f = TBL[o] && fieldsOf(o).find((x) => x.key === k);

@@ -2,10 +2,7 @@
 --   crm      private: tables and logic. Never exposed through the API.
 --   crm_api  exposed: a handful of functions, each of which checks who is calling.
 -- Nothing here touches public.*, and there are no triggers on auth.users.
-create schema crm;
-create schema crm_api;
-revoke all on schema crm from public;
-revoke all on schema crm_api from public;
+-- supabase/roles.sql makes the two schemas and crm_migrator, the role this runs as.
 grant usage on schema crm_api to anon, authenticated;
 
 -- ---------------------------------------------------------------- people and bots
@@ -347,10 +344,13 @@ create table crm.views (
   unique (object, name)
 );
 
--- Second lock: even if a table were ever exposed by mistake, no policy lets anyone read it.
+-- Second lock: even if a table were ever exposed by mistake, only our own role gets past this.
 do $$ declare t record; begin
   for t in select tablename from pg_tables where schemaname = 'crm' loop
     execute format('alter table crm.%I enable row level security', t.tablename);
+    continue when t.tablename = 'migration_ledger';
+    execute format('alter table crm.%I force row level security', t.tablename);
+    execute format('create policy ours on crm.%I to %I using (true) with check (true)', t.tablename, current_user);
     execute format('revoke all on crm.%I from public, anon, authenticated', t.tablename);
   end loop;
 end $$;

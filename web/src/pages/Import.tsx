@@ -25,7 +25,7 @@ export function Import() {
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { text = new TextDecoder('windows-1252').decode(bytes); }
     const t = parseCsv(text);
     if (!t.rows.length) return setBad('No rows found in that file. It needs a line of headings and at least one row.');
-    if (t.rows.length > 5000) return setBad(`That file has ${t.rows.length.toLocaleString()} rows. The most at a time is 5,000, so please split it.`);
+    if (t.rows.length > 2000) return setBad(`That file has ${t.rows.length.toLocaleString()} rows. The most at a time is 2,000, so please split it.`);
     setFile({ name: f.name.replace(/\.[^.]+$/, ''), ...t });
   };
   if (file) return <Match key={file.name} file={file} cancel={() => setFile(null)} done={(s) => { setFile(null); setDone(s); }} />;

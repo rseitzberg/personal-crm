@@ -34,7 +34,7 @@ Needs `main` to hold this file. In the [Cloudflare dashboard](https://dash.cloud
 
 Waits for the owner's choice of database project (see Open in [PLAN.md](PLAN.md)), and for the lock and restore tests.
 
-1. Create or choose the project, and apply the migrations and the bot address to it.
+1. Create or choose the project. Its admin runs `supabase/roles.sql` once; `DATABASE_URL=... scripts/apply.sh` then applies the migrations. Never `supabase db push`. Deploy the edge function `crm`.
 2. In its settings: expose only the `crm_api` schema, turn sign-ups off, turn the authenticator app on, and set the site address to the CRM's address.
 3. Add the owner's login and make it the owner (README).
 4. In Cloudflare: the `crm` Worker, Settings, Build, build variables. Change `CRM_SITE` to the project address and the publishable key with a space between them, then start a new build.
