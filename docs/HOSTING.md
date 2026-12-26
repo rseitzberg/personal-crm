@@ -9,7 +9,9 @@ The site is files only, served by Cloudflare Workers from this repository, the s
 
 Both values are public. A secret key is refused by the build.
 
-## Now: put the address up with made-up data
+## Done: the address is up with made-up data
+
+The owner did these steps on 2026-12-26. Every merge to `main` now changes the public address, so a merge needs the owner's go-ahead.
 
 Needs `main` to hold this file. In the [Cloudflare dashboard](https://dash.cloudflare.com):
 
@@ -41,7 +43,3 @@ Waits for the owner's choice of database project (see Open in [PLAN.md](PLAN.md)
 3. Add the owner's login and make it the owner (README).
 4. In Cloudflare: the `crm` Worker, Settings, Build, build variables. Change `CRM_SITE` to the project address and the publishable key with a space between them, then start a new build.
 5. Open the address in a private tab: only the sign-in form should show.
-
-## Not tried yet
-
-The build and its headers pass our tests with Cloudflare's own local server. The dashboard steps come from [Cloudflare's documentation](https://developers.cloudflare.com/workers/ci-cd/builds/) on 2026-12-26 and have not been walked through for this repository.
