@@ -13,7 +13,7 @@ const toast = (page: Page, t: string) => expect(page.locator('.toasts')).toConta
 const openContact = async (page: Page, name: string) => { await go(page, '/contacts'); await page.getByRole('link', { name, exact: true }).click(); await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible(); };
 
 test('no screen is wider than the window', async ({ page }) => {
-  for (const h of ['/', '/contacts', '/companies', '/deals', '/deals?as=table', '/tasks', '/review', '/settings/fields', '/settings/pipelines', '/settings/bots', '/settings/general']) {
+  for (const h of ['/', '/contacts', '/companies', '/deals', '/deals?as=table', '/tasks', '/review', '/segments', '/import', '/more', '/settings/fields', '/settings/pipelines', '/settings/bots', '/settings/general']) {
     await go(page, h); await expect(page.locator('main h1')).toBeVisible(); await page.waitForTimeout(150);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), h).toBeLessThanOrEqual(0);
   }
@@ -96,4 +96,32 @@ test('settings: a new field, a new stage, a bot key shown once', async ({ page }
 
 test('search everything', async ({ page }) => {
   await page.getByLabel('Search everything').fill('brandt'); await page.locator('.top').getByRole('link', { name: /Luis Brandt/ }).click(); await expect(page.getByRole('heading', { name: 'Luis Brandt' })).toBeVisible();
+});
+
+const csv = (name: string, text: string) => ({ name, mimeType: 'text/csv', buffer: Buffer.from(text) });
+test('import a file: match, check first, save as a segment, undo', async ({ page }) => {
+  await go(page, '/import');
+  await page.getByLabel('Choose a CSV file').setInputFiles(csv('people.xlsx', 'x')); await expect(page.getByRole('alert')).toContainText('choose Download or Save as');
+  await page.getByLabel('Choose a CSV file').setInputFiles(csv('Trade show.csv', 'Name,Email,Company,Badge,Birthday\r\n"Vance, Nora",nora@vance.example,Vance Tools,A1,soon\r\nMaya Okafor,maya@harborpoint.example,,B2,\r\n'));
+  await expect(page.getByLabel('Email goes to')).toHaveValue('contact.email'); await expect(page.getByLabel('Badge goes to')).toHaveValue('');
+  await page.getByLabel('Badge goes to').selectOption({ label: 'Add “Badge” to contacts' }); await expect(page.getByLabel('Badge goes to')).toHaveValue('contact.badge');
+  await page.getByLabel('Also save them as a segment').check(); await page.getByRole('button', { name: 'Check first' }).click();
+  const will = page.getByRole('status').filter({ hasText: 'What will happen' });
+  await expect(will).toContainText('1 new contacts'); await expect(will).toContainText('1 new companies'); await expect(will).toContainText('1 updated'); await will.getByText('1 problem').click(); await expect(will).toContainText('Row 2, Birthday: “soon”');
+  await page.getByRole('button', { name: 'Import', exact: true }).click(); await expect(page.getByRole('heading', { name: 'Trade show is in' })).toBeVisible();
+  await page.getByRole('link', { name: 'Open the segment' }).click(); await expect(page.getByRole('heading', { name: 'Trade show', level: 1 })).toBeVisible(); await expect(page.locator('tbody tr')).toHaveCount(2);
+  await go(page, '/import'); await page.getByRole('button', { name: 'Undo this import' }).click(); await toast(page, 'Import undone'); await expect(page.getByText('undone', { exact: true })).toBeVisible();
+  await go(page, '/contacts'); await page.getByRole('searchbox').last().fill('nora'); await expect(page.locator('tbody tr')).toHaveCount(0);
+});
+
+test('segments: one that updates itself and one filled by hand', async ({ page }) => {
+  await go(page, '/segments'); await page.getByRole('button', { name: 'New segment' }).click();
+  const box = page.getByRole('dialog'); await box.getByLabel('Name').fill('Leads'); await box.getByRole('button', { name: 'Add rule' }).click();
+  await box.getByLabel('Field').selectOption('lifecycle_stage'); await box.locator('.rule select').last().selectOption('lead'); await expect(box.getByRole('status')).toContainText('2 matches now');
+  await box.getByRole('button', { name: 'Save' }).click(); await expect(page.locator('main')).toContainText('2 contacts, updates itself');
+  await page.getByRole('link', { name: 'Leads' }).click(); await expect(page.locator('tbody tr')).toHaveCount(2);
+  await go(page, '/contacts'); await page.getByRole('checkbox').nth(1).check(); await page.getByLabel('Add to segment').selectOption('new');
+  await page.getByRole('dialog').getByLabel('Name').fill('Holiday cards'); await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click(); await toast(page, 'Segment made');
+  await go(page, '/segments'); await expect(page.locator('main')).toContainText('1 contact, fixed list');
+  await page.getByRole('button', { name: 'Archive Holiday cards' }).click(); await toast(page, 'Segment archived'); await expect(page.locator('main')).not.toContainText('Holiday cards');
 });

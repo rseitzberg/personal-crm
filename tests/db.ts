@@ -9,8 +9,11 @@ let base: Promise<PGlite> | undefined;
 async function build() {
   const pg = new PGlite();
   await pg.exec(readFileSync(new URL('./supabase-stub.sql', import.meta.url), 'utf8'));
+  await pg.exec(readFileSync(new URL('../roles.sql', dir), 'utf8'));
+  await pg.exec('set role crm_migrator');
   for (const f of readdirSync(dir).sort()) await pg.exec(readFileSync(new URL(f, dir), 'utf8'));
   await pg.query('insert into crm.owners (user_id, name) values ($1, $2)', [OWNER, 'Sam']);
+  await pg.exec('reset role');
   return pg;
 }
 

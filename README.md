@@ -16,7 +16,7 @@ npm run demo        # the whole app in your browser with made-up data; a reload 
 You need Docker.
 
 ```sh
-npx supabase start  # prints API_URL and ANON_KEY
+npm run db:local    # starts Supabase and adds our tables; prints API_URL and ANON_KEY
 echo 'VITE_SUPABASE_URL=http://127.0.0.1:54321
 VITE_SUPABASE_KEY=<ANON_KEY>' > web/.env.local
 npm run dev
@@ -25,6 +25,7 @@ npm run dev
 Sign-ups are off. To make yourself the owner: add a user in Supabase (Authentication, Add user), then run this in the SQL editor with that user's id:
 
 ```sql
+set role crm_migrator;
 insert into crm.owners (user_id, name) values ('<user id>', '<your name>');
 ```
 
@@ -40,13 +41,14 @@ Settings, Bots, Make a key. The bot sends it as `Authorization: Bearer <key>` to
 npm run typecheck
 npm test              # database engine and bot connection, no Docker needed
 npm run test:browser  # every screen, on desktop and phone sizes
-npm run test:stack    # who gets in, the second step and the bot address, on `npx supabase start`
+npm run test:stack    # who gets in, the second step and the bot address, after `npm run db:local`
 ```
 
 ## Where things are
 
 | Path | What |
 |---|---|
+| `supabase/roles.sql`, `scripts/apply.sh` | Make the CRM's own database role and schemas, and apply what is new |
 | `supabase/migrations` | Tables, the engine that makes every change, and the only functions the outside can call |
 | `supabase/functions/crm` | The address bots talk to (MCP and plain JSON) |
 | `web/src` | The app. `web/src/demo` is a small stand-in for the database, for the made-up version |

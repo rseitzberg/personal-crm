@@ -1,10 +1,10 @@
-import { ArrowRightLeft, Calendar, CheckSquare, GitMerge, Link2, Mail, Pencil, Phone, Plus, StickyNote, Trash2 } from 'lucide-react';
+import { ArrowRightLeft, Calendar, CheckSquare, FileUp, GitMerge, Link2, Mail, Pencil, Phone, Plus, StickyNote, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import type { Json, Obj } from '../api';
 import { type Field, hrefOf, show, useRead, when } from '../lib';
 import { By, Empty, Problem, useApp } from '../ui';
 
-const ICON: Record<string, any> = { note: StickyNote, call: Phone, email: Mail, meeting: Calendar, task_created: CheckSquare, task_completed: CheckSquare, created: Plus, updated: Pencil, stage_changed: ArrowRightLeft, linked: Link2, unlinked: Link2, merged: GitMerge, archived: Trash2, restored: Plus };
+const ICON: Record<string, any> = { note: StickyNote, call: Phone, email: Mail, meeting: Calendar, task_created: CheckSquare, task_completed: CheckSquare, created: Plus, updated: Pencil, stage_changed: ArrowRightLeft, linked: Link2, unlinked: Link2, merged: GitMerge, archived: Trash2, restored: Plus, imported: FileUp };
 
 export function Entry({ a, here }: { a: Json; here?: string }) {
   const { schema, save } = useApp(), Icon = ICON[a.kind] ?? Pencil, authored = ['note', 'call', 'email', 'meeting'].includes(a.kind);
@@ -20,6 +20,7 @@ export function Entry({ a, here }: { a: Json; here?: string }) {
       case 'restored': return <>{title} was brought back</>;
       case 'updated': return <>{!here && <>{title}: </>}{a.data.changes.map((c: Json, i: number) => <span key={c.field}>{i > 0 && '; '}{c.label} changed from <i>{val(c, c.from)}</i> to <i>{val(c, c.to)}</i></span>)}</>;
       case 'stage_changed': return <>{!here && <>{title} </>}moved from <i>{a.data.from}</i> to <i>{a.data.to}</i></>;
+      case 'imported': return <>Import finished: <a href="#/import">{a.title}</a>. {a.data.created} added, {a.data.updated} updated{a.data.failed > 0 && `, ${a.data.failed} left out`}</>;
       case 'merged': return <>{a.data.from} was merged into {title}</>;
       case 'linked': case 'unlinked': { const [x, y] = a.data.ends; const e = (o: Json) => <a href={hrefOf(o.object, o.id)}>{o.title}</a>; return <>{e(x)} and {e(y)} were {a.kind}</>; }
       case 'task_created': return <>Task added: {a.title}</>;

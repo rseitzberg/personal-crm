@@ -13,8 +13,9 @@ port = 54322
 shadow_port = 54320
 major_version = 17
 
+# scripts/apply.sh applies them, here and on a hosted project, as the CRM's own role.
 [db.migrations]
-enabled = true
+enabled = false
 
 [db.seed]
 enabled = false

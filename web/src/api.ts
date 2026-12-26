@@ -38,6 +38,9 @@ export async function decide(id: string, approve: boolean, note: string | null =
 export async function undo(id: string) { const r = await backend.rpc('undo', { id }); changed(); return r; }
 export async function manage(action: string, args: Json = {}) { const r = await backend.rpc('manage', { action, args }); changed(); return r; }
 
+/** What a change would do, without saving anything. */
+export const tryOut = (ops: Op[]) => backend.rpc('write', { ops, meta: { dry_run: true } });
+
 /** Turns the database's short codes into a sentence. */
 export function explain(e: unknown): string {
   const m = (e instanceof Error ? e.message : String((e as any)?.message ?? e)).replace(/^step \d+: /, '');

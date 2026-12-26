@@ -1,5 +1,7 @@
 -- Reading, and the only doors into the CRM (schema crm_api, at the end).
 
+-- A large import takes longer than the few seconds a request normally gets, hence statement_timeout on what saves.
+
 -- ---------------------------------------------------------------- filters
 -- A filter is {"and": [...]}, {"or": [...]}, {"not": f}, {"field": k, "op": o, "value": v}
 -- or {"linked": "company", "id": "..."} / {"linked": "company", "where": f}.
@@ -44,7 +46,8 @@ begin
       depth, crm.tbl(o2), sub, o2 || '_id', obj || '_id', a,
       case when n ? 'id' then format('%s.id = %L::uuid', sub, n ->> 'id') else 'true' end, crm.filter_sql(o2, sub, n -> 'where', depth + 1));
   end if;
-  if not n ? 'field' then raise exception 'bad_filter: expected and, or, not, linked or field'; end if;
+  if n ? 'segment' then return crm.segment_sql(obj, a, n ->> 'segment', depth); end if;
+  if not n ? 'field' then raise exception 'bad_filter: expected and, or, not, linked, segment or field'; end if;
 
   fs := crm.field_sql(obj, a, n ->> 'field'); e := fs[1]; ty := fs[2]; op := coalesce(n ->> 'op', 'eq'); v := n -> 'value'; t := v #>> '{}';
   if op = 'empty' then return case when ty = 'list' then format('cardinality(%s) = 0', e) else format('(%s is null)', e) end; end if;
@@ -184,7 +187,7 @@ begin
       into ls using i;
   end if;
   return jsonb_build_object('object', obj, 'record', crm.flat(r - 'merged_into') || jsonb_build_object('title_', crm.title_of(obj, i), 'links_', crm.extras(obj, r)),
-    'moved', i::text <> lower(p ->> 'id'), 'links', coalesce(ls, '[]'),
+    'moved', i::text <> lower(p ->> 'id'), 'links', coalesce(ls, '[]'), 'segments', crm.segments_of(obj, i),
     'open_tasks', case when obj <> 'task' then crm.r_list(jsonb_build_object('object', 'task', 'limit', 50, 'filter',
       jsonb_build_object('and', jsonb_build_array(jsonb_build_object('field', obj || '_id', 'op', 'eq', 'value', i), jsonb_build_object('field', 'status', 'op', 'neq', 'value', 'completed'))))) -> 'rows' end);
 end $$;
@@ -199,7 +202,7 @@ begin
   if p ? 'object' then i := crm.live_id(p ->> 'object', p ->> 'id'); end if;
   select coalesce(jsonb_agg(crm.act_json(x) order by x.at desc, x.seq desc), '[]') into r from (
     select a.* from crm.activities a
-    where a.retracted_at is null
+    where a.retracted_at is null and (i is not null or not a.data ? 'import')
       and (i is null or exists (select 1 from crm.activity_links l where l.activity_id = a.id and l.object = p ->> 'object' and l.object_id = i))
       and (p -> 'kinds' is null or jsonb_typeof(p -> 'kinds') <> 'array' or a.kind in (select jsonb_array_elements_text(p -> 'kinds')))
       and (p ->> 'before' is null or (a.at, a.seq) < ((p ->> 'before')::timestamptz, coalesce((p ->> 'before_seq')::bigint, 0)))
@@ -221,6 +224,7 @@ create function crm.r_schema(p jsonb) returns jsonb language sql stable set sear
     'pipelines', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'stages',
         (select coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'name', s.name, 'kind', s.kind) order by s.position), '[]') from crm.stages s where s.pipeline_id = p.id and s.archived_at is null))
         order by p.position, p.created_at), '[]') from crm.pipelines p where p.archived_at is null),
+    'segments', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'object', object, 'kind', kind) order by lower(name)), '[]') from crm.segments where archived_at is null),
     'owners', (select coalesce(jsonb_agg(jsonb_build_object('id', user_id, 'name', name)), '[]') from crm.owners),
     'timezone', crm.setting('timezone'), 'currency', crm.setting('currency'), 'approval', crm.setting('approval'), 'bulk_limit', crm.setting('bulk_limit')) $$;
 
@@ -314,7 +318,8 @@ create function crm.r_duplicates(p jsonb) returns jsonb language sql stable set 
 create function crm.change_json(c crm.changes, full_ boolean) returns jsonb language sql stable set search_path = '' as $$
   select jsonb_build_object('id', c.id, 'seq', c.seq, 'by', c.actor, 'by_kind', c.actor_kind, 'asked_by', c.asked_by, 'reason', c.reason, 'status', c.status,
     'waits_for', c.waits_for, 'note', c.note, 'edited', c.edited, 'undoes', c.undoes, 'source_ref', c.source_ref, 'created_at', c.created_at, 'decided_at', c.decided_at,
-    'steps', jsonb_array_length(c.ops), 'ops', case when full_ then c.ops end,
+    'steps', jsonb_array_length(c.ops), 'ops', case when full_ then case when c.ops @> '[{"op":"import"}]' then jsonb_build_array((c.ops -> 0) - 'rows') else c.ops end end,
+    'import', case when c.ops @> '[{"op":"import"}]' then jsonb_build_object('name', c.ops -> 0 -> 'name') || coalesce(c.result -> 0, '{}') end,
     'rows', case when full_ then coalesce(c.preview, crm.preview_of(c.id)) end,
     'titles', (select coalesce(jsonb_agg(distinct t), '[]') from (select coalesce(x ->> 'title', nullif(concat_ws(' ', coalesce(x -> 'after' ->> 'first_name', x -> 'before' ->> 'first_name'),
         coalesce(x -> 'after' ->> 'last_name', x -> 'before' ->> 'last_name')), ''), x -> 'after' ->> 'name', x -> 'after' ->> 'label', x -> 'after' ->> 'title') t
@@ -341,29 +346,37 @@ begin
     when 'dashboard' then return crm.r_dashboard(p);
     when 'report' then return crm.r_report(p);
     when 'duplicates' then return crm.r_duplicates(p);
+    when 'segments' then return crm.r_segments(p);
+    when 'segment_preview' then return crm.r_list(jsonb_build_object('object', p -> 'object', 'filter', p -> 'filter', 'limit', 10));
+    when 'import_map' then return crm.guess_map(p -> 'columns');
+    when 'imports' then return crm.r_imports(p);
     else raise exception 'unknown_action: %', action;
   end case;
 end $$;
 
 -- ================================================================ the doors
+-- Who is asking, as Supabase passes it on. Our role has no access to the auth schema.
+create function crm.jwt() returns jsonb language sql stable set search_path = '' as $$ select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;
+create function crm.uid() returns uuid language sql stable set search_path = '' as $$ select nullif(crm.jwt() ->> 'sub', '')::uuid $$;
+
 -- The one place that decides who counts as the owner. A shared sign-in with other apps, or a
 -- different second step, changes this function and nothing else.
 create function crm.is_owner() returns boolean language sql stable security definer set search_path = '' as $$
-  select exists (select 1 from crm.owners where user_id = auth.uid())
+  select exists (select 1 from crm.owners where user_id = crm.uid())
     -- a bot signed in through OAuth carries the owner's user id; it is still a bot
-    and auth.jwt() ->> 'client_id' is null
-    and (crm.setting('require_second_step') <> 'true'::jsonb or coalesce(auth.jwt() ->> 'aal', '') = 'aal2') $$;
+    and crm.jwt() ->> 'client_id' is null
+    and (crm.setting('require_second_step') <> 'true'::jsonb or coalesce(crm.jwt() ->> 'aal', '') = 'aal2') $$;
 
 create function crm.need_owner() returns text language plpgsql stable security definer set search_path = '' as $$
 begin
   if not crm.is_owner() then raise exception 'not_owner' using errcode = '42501'; end if;
-  return (select name from crm.owners where user_id = auth.uid());
+  return (select name from crm.owners where user_id = crm.uid());
 end $$;
 
 -- What the sign-in screen needs before the second step is done.
 create function crm_api.whoami() returns jsonb language sql stable security definer set search_path = '' as $$
   select jsonb_build_object('owner', crm.is_owner(),
-    'needs_second_step', exists (select 1 from crm.owners where user_id = auth.uid()) and not crm.is_owner()) $$;
+    'needs_second_step', exists (select 1 from crm.owners where user_id = crm.uid()) and not crm.is_owner()) $$;
 
 create function crm_api.read(action text, args jsonb default '{}') returns jsonb language plpgsql stable security definer set search_path = '' as $$
 begin
@@ -379,14 +392,14 @@ begin
   end case;
 end $$;
 
-create function crm_api.write(ops jsonb, meta jsonb default '{}') returns jsonb language plpgsql security definer set search_path = '' as $$
+create function crm_api.write(ops jsonb, meta jsonb default '{}') returns jsonb language plpgsql security definer set search_path = '' set statement_timeout = '30s' as $$
 declare who text := crm.need_owner();
 begin return crm.summary(crm.submit('owner', who, null, ops, meta - 'source_ref')); end $$;
 
-create function crm_api.decide(id uuid, approve boolean, note text default null, ops jsonb default null) returns jsonb language plpgsql security definer set search_path = '' as $$
+create function crm_api.decide(id uuid, approve boolean, note text default null, ops jsonb default null) returns jsonb language plpgsql security definer set search_path = '' set statement_timeout = '30s' as $$
 begin perform crm.need_owner(); return crm.summary(crm.decide(id, approve, note, ops)); end $$;
 
-create function crm_api.undo(id uuid) returns jsonb language plpgsql security definer set search_path = '' as $$
+create function crm_api.undo(id uuid) returns jsonb language plpgsql security definer set search_path = '' set statement_timeout = '30s' as $$
 declare who text := crm.need_owner();
 begin return crm.summary(crm.undo(id, who)); end $$;
 
@@ -427,7 +440,7 @@ end $$;
 
 -- The bots' only door. The key is the whole identity: 244 random bits, stored as a hash.
 -- There is no action here to approve, undo, make keys or change settings.
-create function crm_api.bot(key text, action text, args jsonb default '{}') returns jsonb language plpgsql security definer set search_path = '' as $$
+create function crm_api.bot(key text, action text, args jsonb default '{}') returns jsonb language plpgsql security definer set search_path = '' set statement_timeout = '30s' as $$
 declare b crm.bots; c crm.changes; r jsonb;
 begin
   select * into b from crm.bots where token_hash = encode(sha256(convert_to(coalesce(key, ''), 'utf8')), 'hex') and revoked_at is null;

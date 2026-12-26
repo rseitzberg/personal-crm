@@ -21,6 +21,17 @@ create function crm.phone_key(p text) returns text language sql immutable set se
   select nullif(case when length(d) = 11 and left(d, 1) = '1' then substr(d, 2) else d end, '')
   from (select regexp_replace(coalesce(p, ''), '\D', '', 'g') d) x $$;
 
+create function crm.phone_keys(p text[]) returns text[] language sql immutable set search_path = '' as
+$$ select coalesce(array_agg(crm.phone_key(x)), '{}') from unnest(p) x $$;
+
+-- Looking for a match must stay quick with thousands of contacts.
+create index on crm.contacts using gin (more_emails) with (fastupdate = off); -- or each lookup reads the whole waiting list
+create index on crm.contacts (crm.phone_key(phone));
+create index on crm.contacts using gin (crm.phone_keys(more_phones)) with (fastupdate = off);
+create index on crm.contacts (lower(first_name), lower(last_name));
+create index on crm.companies (crm.phone_key(phone));
+create index on crm.companies (lower(name));
+
 create function crm.clean_domain(p text) returns text language sql immutable set search_path = '' as $$
   select nullif(regexp_replace(regexp_replace(regexp_replace(lower(btrim(p)), '^[a-z]+://', ''), '[/?#:].*$', ''), '^www\.', ''), '') $$;
 
@@ -152,8 +163,10 @@ end $$;
 -- ---------------------------------------------------------------- row triggers: history, undo data, timeline
 create function crm.add_activity(p_kind text, p_title text, p_body text, p_data jsonb, p_on jsonb, p_at timestamptz default null)
 returns uuid language plpgsql set search_path = '' as $$
-declare a uuid; x jsonb;
+declare a uuid; x jsonb; imp text := nullif(current_setting('crm.import_id', true), '');
 begin
+  -- marked, so that a large import does not bury the activity feed
+  if imp is not null then p_data := coalesce(p_data, '{}') || jsonb_build_object('import', imp); end if;
   insert into crm.activities (kind, title, body, data, at, actor_kind, actor, change_id)
   values (p_kind, p_title, p_body, coalesce(p_data, '{}'), coalesce(p_at, now()), crm.actor_kind(), crm.actor(),
           nullif(current_setting('crm.change_id', true), '')::uuid)
@@ -275,7 +288,7 @@ do $$ declare o text; t text; begin
     execute format('create trigger a_stamp before update on crm.%I for each row execute function crm.stamp()', t);
     execute format('create trigger b_tell after insert or update on crm.%I for each row execute function crm.tell_timeline(%L)', t, o);
   end loop;
-  foreach t in array array['contacts','companies','deals','tasks','links','fields','pipelines','stages','activities','activity_links'] loop
+  foreach t in array array['contacts','companies','deals','tasks','links','fields','pipelines','stages','activities','activity_links','segments','segment_members'] loop
     execute format('create trigger a_log after insert or update or delete on crm.%I for each row execute function crm.log_row()', t);
   end loop;
 end $$;
@@ -343,26 +356,31 @@ begin
 end $$;
 
 -- Who a new record might already be. Exact matches only; the caller decides what to do.
+-- One lookup per index, so that this stays quick with thousands of records.
 create function crm.matches(object text, vals jsonb) returns table (id uuid, title text, why text) language plpgsql stable set search_path = '' as $$
 declare em text := lower(btrim(vals ->> 'email')); ph text := crm.phone_key(vals ->> 'phone'); dom text;
   fn text := lower(btrim(vals ->> 'first_name')); ln text := lower(btrim(vals ->> 'last_name'));
 begin
   if object = 'contact' then
     return query select c.id, crm.title_of('contact', c.id),
-        case when em is not null and (c.email = em or em = any (c.more_emails)) then 'email'
-             when ph is not null and (crm.phone_key(c.phone) = ph or ph in (select crm.phone_key(x) from unnest(c.more_phones) x)) then 'phone'
+        case when em is not null and (c.email = em or c.more_emails @> array[em]) then 'email'
+             when ph is not null and (crm.phone_key(c.phone) = ph or crm.phone_keys(c.more_phones) @> array[ph]) then 'phone'
              else 'name' end
-      from crm.contacts c where c.archived_at is null and (
-        (em is not null and (c.email = em or em = any (c.more_emails)))
-        or (length(ph) >= 7 and (crm.phone_key(c.phone) = ph or ph in (select crm.phone_key(x) from unnest(c.more_phones) x)))
-        or (fn is not null and ln is not null and lower(c.first_name) = fn and lower(c.last_name) = ln))
+      from crm.contacts c where c.archived_at is null and c.id in (
+        select x.id from crm.contacts x where x.email = em
+        union select x.id from crm.contacts x where x.more_emails @> array[em] and em is not null
+        union select x.id from crm.contacts x where crm.phone_key(x.phone) = ph and length(ph) >= 7
+        union select x.id from crm.contacts x where crm.phone_keys(x.more_phones) @> array[ph] and length(ph) >= 7
+        union select x.id from crm.contacts x where lower(x.first_name) = fn and lower(x.last_name) = ln)
       limit 20;
   elsif object = 'company' then
     dom := coalesce(crm.clean_domain(vals ->> 'domain'), crm.clean_domain(vals ->> 'website'));
     return query select c.id, c.name, case when dom is not null and c.domain = dom then 'domain'
              when ph is not null and crm.phone_key(c.phone) = ph then 'phone' else 'name' end
-      from crm.companies c where c.archived_at is null and (c.domain = dom
-        or (length(ph) >= 7 and crm.phone_key(c.phone) = ph) or lower(c.name) = lower(btrim(vals ->> 'name')))
+      from crm.companies c where c.archived_at is null and c.id in (
+        select x.id from crm.companies x where x.domain = dom and x.archived_at is null
+        union select x.id from crm.companies x where crm.phone_key(x.phone) = ph and length(ph) >= 7
+        union select x.id from crm.companies x where lower(x.name) = lower(btrim(vals ->> 'name')))
       limit 20;
   end if;
 end $$;
@@ -370,27 +388,24 @@ end $$;
 -- The one record an upsert should update, or null to create. Never guesses between two.
 create function crm.find_match(object text, vals jsonb) returns uuid language plpgsql stable set search_path = '' as $$
 declare ids uuid[]; w text; fn text := lower(btrim(vals ->> 'first_name')); ln text := lower(btrim(vals ->> 'last_name'));
-  order_by text[] := case object when 'contact' then array['email', 'phone'] else array['domain', 'phone', 'name'] end;
+  no_domain boolean := coalesce(crm.clean_domain(vals ->> 'domain'), crm.clean_domain(vals ->> 'website')) is null;
 begin
-  if object not in ('contact', 'company') then return null; end if;
-  foreach w in array order_by loop
-    if object = 'contact' then
-      -- a shared address or phone with a different name is a different person
-      select array_agg(m.id) into ids from crm.matches(object, vals) m join crm.contacts c on c.id = m.id
-        where m.why = w and (fn is null or c.first_name is null or lower(c.first_name) = fn)
-          and (ln is null or c.last_name is null or lower(c.last_name) = ln);
-    else
-      -- companies that share a phone or a name but have different domains are different companies
-      select array_agg(m.id) into ids from crm.matches(object, vals) m join crm.companies c on c.id = m.id
-        where m.why = w and (w = 'domain' or c.domain is null
-          or coalesce(crm.clean_domain(vals ->> 'domain'), crm.clean_domain(vals ->> 'website')) is null);
-    end if;
-    if cardinality(ids) = 1 then return ids[1]; end if;
-    if cardinality(ids) > 1 then
-      raise exception 'ambiguous_match: % records share this %. Give the id of the one you mean: %', cardinality(ids), w, array_to_string(ids, ', ');
-    end if;
-  end loop;
-  return null;
+  if object = 'contact' then
+    -- a shared address or phone with a different name is a different person
+    select m.why, array_agg(m.id) into w, ids from crm.matches(object, vals) m join crm.contacts c on c.id = m.id
+      where m.why in ('email', 'phone') and (fn is null or c.first_name is null or lower(c.first_name) = fn)
+        and (ln is null or c.last_name is null or lower(c.last_name) = ln)
+      group by m.why order by m.why limit 1;
+  elsif object = 'company' then
+    -- companies that share a phone or a name but have different domains are different companies
+    select m.why, array_agg(m.id) into w, ids from crm.matches(object, vals) m join crm.companies c on c.id = m.id
+      where m.why = 'domain' or c.domain is null or no_domain
+      group by m.why order by array_position(array['domain', 'phone', 'name'], m.why) limit 1;
+  end if;
+  if cardinality(ids) > 1 then
+    raise exception 'ambiguous_match: % records share this %. Give the id of the one you mean: %', cardinality(ids), w, array_to_string(ids, ', ');
+  end if;
+  return ids[1];
 end $$;
 
 create function crm.set_link(a_obj text, a_id uuid, b_obj text, b_id uuid, prim boolean) returns uuid language plpgsql set search_path = '' as $$
@@ -400,15 +415,15 @@ begin
   o := case 'company' when a_obj then a_id when b_obj then b_id end;
   d := case 'deal' when a_obj then a_id when b_obj then b_id end;
   if num_nonnulls(c, o, d) <> 2 then raise exception 'bad_link: link a contact, company or deal to one of a different kind'; end if;
-  select id into lid from crm.links where contact_id is not distinct from c and company_id is not distinct from o and deal_id is not distinct from d;
+  select id into lid from crm.links where (contact_id = c or deal_id = d) and contact_id is not distinct from c and company_id is not distinct from o and deal_id is not distinct from d;
   -- the first company of a contact, and the first company or contact of a deal, is its primary one
   if prim is null and lid is null then
-    prim := not exists (select 1 from crm.links where is_primary and
+    prim := not exists (select 1 from crm.links where (contact_id = c or deal_id = d) and is_primary and
       case when d is null then contact_id = c and company_id is not null
            else deal_id = d and (company_id is not null) = (o is not null) end);
   end if;
   if prim then
-    update crm.links set is_primary = false where is_primary and id is distinct from lid and
+    update crm.links set is_primary = false where (contact_id = c or deal_id = d) and is_primary and id is distinct from lid and
       case when d is null then contact_id = c and company_id is not null
            else deal_id = d and (company_id is not null) = (o is not null) end;
   end if;
@@ -454,6 +469,7 @@ begin
   end loop;
   perform set_config('crm.quiet_links', 'off', true);
   execute format('update crm.tasks set %1$I = $1 where %1$I = $2', col) using keep, lose;
+  insert into crm.segment_members (segment_id, record_id) select segment_id, keep from crm.segment_members where record_id = lose on conflict do nothing;
   insert into crm.activity_links (activity_id, object, object_id)
     select activity_id, merge.object, keep from crm.activity_links al where al.object = merge.object and al.object_id = lose
     on conflict do nothing;
@@ -486,10 +502,16 @@ create function crm.op_class(op jsonb) returns text language sql immutable set s
     when op ->> 'op' = 'complete_task' then 'tasks'
     when op ->> 'op' = 'link' then 'links'
     when op ->> 'op' = 'unlink' then 'links'
-    when op ->> 'op' in ('create_field', 'update_field', 'create_pipeline', 'update_pipeline', 'create_stage', 'update_stage') then 'structure'
+    when op ->> 'op' in ('create_field', 'update_field', 'create_pipeline', 'update_pipeline', 'create_stage', 'update_stage',
+      'create_segment', 'update_segment', 'segment_add', 'segment_remove') then 'structure'
     when op ->> 'op' = 'merge' then 'merge'
-    when op ->> 'op' in ('archive', 'archive_field', 'archive_stage', 'archive_pipeline', 'retract') then 'delete'
+    when op ->> 'op' in ('archive', 'archive_field', 'archive_stage', 'archive_pipeline', 'archive_segment', 'retract') then 'delete'
   end $$;
+
+-- An import does several kinds of thing at once.
+create function crm.op_classes(op jsonb) returns text[] language sql immutable set search_path = '' as $$
+  select case when op ->> 'op' = 'import' then array['details', 'links', 'notes'] || case when op ->> 'segment' is not null then array['structure'] else '{}' end
+    when crm.op_class(op) is not null then array[crm.op_class(op)] end $$;
 
 create function crm.run_op(op jsonb, refs jsonb) returns jsonb language plpgsql set search_path = '' as $$
 declare kind text := op ->> 'op'; obj text := op ->> 'object'; rid uuid; made boolean; x jsonb; s jsonb; n int; pid uuid; f crm.fields; vals jsonb := op -> 'values';
@@ -671,6 +693,9 @@ begin
       raise exception 'locked: a pipeline needs at least one open, one won and one lost stage'; end if;
     update crm.stages set archived_at = now() where id = rid;
     return jsonb_build_object('stage', rid);
+
+  when 'import' then return crm.run_import(op);
+  when 'create_segment', 'update_segment', 'archive_segment', 'segment_add', 'segment_remove' then return crm.segment_op(op, refs);
   else
     raise exception 'unknown_op: %', coalesce(kind, 'none');
   end case;
@@ -696,7 +721,8 @@ begin
     exception
       when raise_exception then raise exception 'step %: %', i, sqlerrm;
       when unique_violation then
-        raise exception 'step %: taken: %', i, case when sqlerrm like '%companies_domain%' then 'another company already has that domain; use upsert to update it' else sqlerrm end;
+        raise exception 'step %: taken: %', i, case when sqlerrm like '%companies_domain%' then 'another company already has that domain; use upsert to update it'
+          when sqlerrm like '%segments_name%' then 'there is already a segment with that name' else sqlerrm end;
       when check_violation or not_null_violation then
         raise exception 'step %: bad_value: %', i, case when sqlerrm like '%contact_has_something%' then 'a contact needs a name, an email or a phone' else sqlerrm end;
       when invalid_text_representation or invalid_datetime_format or datetime_field_overflow or numeric_value_out_of_range or foreign_key_violation then
@@ -715,21 +741,24 @@ create function crm.preview_of(p_change uuid) returns jsonb language sql stable 
       'title', case tbl when 'contacts' then crm.title_of('contact', row_id) when 'companies' then crm.title_of('company', row_id)
         when 'deals' then crm.title_of('deal', row_id) when 'tasks' then crm.title_of('task', row_id) end) order by id), '[]')
   from crm.change_rows where change_id = p_change and tbl not in ('activity_links')
-    and not (tbl = 'activities' and coalesce(after ->> 'kind', '') not in ('note', 'call', 'email', 'meeting')) $$;
+    and not (tbl = 'activities' and coalesce(after ->> 'kind', '') not in ('note', 'call', 'email', 'meeting'))
+    -- enough to judge a large import by; its totals are in the result
+    and id < coalesce((select r.id from crm.change_rows r where r.change_id = p_change and r.tbl in ('contacts', 'companies', 'deals', 'tasks') order by r.id offset 200 limit 1), 9223372036854775807) $$;
 
 create function crm.summary(c crm.changes) returns jsonb language sql stable set search_path = '' as $$
   select jsonb_strip_nulls(jsonb_build_object('review_id', c.id, 'status', case c.status when 'applied' then 'approved' else c.status end,
-    'waits_for', case when c.status = 'pending' then to_jsonb(c.waits_for) end, 'reason', c.note, 'edited', nullif(c.edited, false),
+    'waits_for', case when c.status in ('pending', 'preview') then to_jsonb(c.waits_for) end, 'reason', c.note, 'edited', nullif(c.edited, false),
     'results', c.result, 'at', c.created_at)) $$;
 
 create function crm.submit(p_kind text, p_actor text, p_bot uuid, ops jsonb, meta jsonb default '{}') returns crm.changes
 language plpgsql set search_path = '' as $$
-declare c crm.changes; cid uuid := gen_random_uuid(); res jsonb; prev jsonb; waits text[] := '{}'; op jsonb; cls text; pol jsonb := crm.setting('approval');
+declare c crm.changes; cid uuid := gen_random_uuid(); res jsonb; prev jsonb; waits text[] := '{}'; op jsonb; cls text; dry boolean := coalesce((meta ->> 'dry_run')::boolean, false); pol jsonb := crm.setting('approval');
   made int; recent int; touched int; lim int := (crm.setting('bulk_limit') #>> '{}')::int; sref text := meta ->> 'source_ref';
 begin
   if ops is null or jsonb_typeof(ops) <> 'array' or jsonb_array_length(ops) = 0 then raise exception 'bad_ops: send a list of operations'; end if;
   if jsonb_array_length(ops) > 2000 then raise exception 'too_many: at most 2000 operations in one change'; end if;
-  if sref is not null then
+  if jsonb_array_length(ops) > 1 and ops @> '[{"op":"import"}]' then raise exception 'bad_ops: send an import on its own'; end if;
+  if sref is not null and not dry then
     -- two calls with the same source_ref at once must not both go through
     perform pg_advisory_xact_lock(hashtext('crm.source_ref:' || sref));
     select * into c from crm.changes where source_ref = sref;
@@ -739,9 +768,10 @@ begin
     end if;
   end if;
   for op in select * from jsonb_array_elements(ops) loop
-    cls := crm.op_class(op);
-    if cls is null then raise exception 'unknown_op: %', coalesce(op ->> 'op', 'none'); end if;
-    if p_kind = 'bot' and (cls in ('merge', 'delete') or coalesce(pol ->> cls, 'ask') <> 'auto') and not cls = any (waits) then waits := waits || cls; end if;
+    if crm.op_classes(op) is null then raise exception 'unknown_op: %', coalesce(op ->> 'op', 'none'); end if;
+    foreach cls in array crm.op_classes(op) loop
+      if p_kind = 'bot' and (cls in ('merge', 'delete') or coalesce(pol ->> cls, 'ask') <> 'auto') and not cls = any (waits) then waits := waits || cls; end if;
+    end loop;
   end loop;
   -- one batch at a time per bot, so the hourly count below cannot be raced
   if p_bot is not null then perform pg_advisory_xact_lock(hashtext('crm.bot:' || p_bot)); end if;
@@ -758,11 +788,16 @@ begin
           and r.before is null and r.tbl in ('contacts', 'companies', 'deals');
       if (made > 0 and made + recent > lim) or touched > lim * 5 then waits := waits || 'big_batch'::text; end if;
     end if;
-    if waits <> '{}' then raise exception using errcode = 'CRM01', message = 'dry run'; end if;
+    if waits <> '{}' or dry then raise exception using errcode = 'CRM01', message = 'dry run'; end if;
   exception when sqlstate 'CRM01' then
-    res := null; -- rolled back; only the preview is kept
+    -- rolled back; only the preview is kept, and an import's totals
+    res := (select jsonb_agg(x - array['import_id', 'segment_id', 'id']) from jsonb_array_elements(res) x where dry or x ? 'rows_processed');
   end;
   perform set_config('crm.change_id', '', true);
+  if dry then
+    c.status := 'preview'; c.waits_for := waits; c.result := res; c.ops := '[]'; c.created_at := now();
+    return c;
+  end if;
   insert into crm.changes (id, actor_kind, actor, bot_id, asked_by, reason, source_ref, ops, status, waits_for, preview, result)
   values (cid, p_kind, p_actor, p_bot, left(meta ->> 'asked_by', 100), left(meta ->> 'reason', 2000), sref, ops,
     case when waits = '{}' then 'applied' else 'pending' end, waits, case when waits <> '{}' then prev end, res) returning * into c;
@@ -793,12 +828,16 @@ end $$;
 
 create function crm.undo(p_id uuid, p_actor text) returns crm.changes language plpgsql set search_path = '' as $$
 declare c crm.changes; u crm.changes; r crm.change_rows; cur jsonb; k text; back jsonb; cols text; cid uuid := gen_random_uuid(); who text; ck text; cus jsonb;
+  -- undoing an import leaves alone what was edited since; anything else is undone whole or not at all
+  soft boolean; left_ int := 0; moved text;
 begin
   select * into c from crm.changes where id = p_id for update;
   if c.id is null or c.status <> 'applied' then raise exception 'cannot_undo: only a saved change can be undone'; end if;
   if c.undoes is not null then raise exception 'cannot_undo: this is itself an undo'; end if;
   perform set_config('crm.actor_kind', 'owner', true), set_config('crm.actor', p_actor, true), set_config('crm.quiet_links', 'on', true);
   perform set_config('crm.change_id', cid::text, true);
+  soft := c.ops @> '[{"op":"import"}]';
+  if soft then perform set_config('crm.import_id', p_id::text, true); end if;
   for r in select * from crm.change_rows where change_id = p_id order by id desc loop
     execute format('select to_jsonb(t) from crm.%I t where id = $1', r.tbl) into cur using r.row_id;
     who := coalesce(r.after ->> 'name', r.after ->> 'title', r.after ->> 'label', nullif(concat_ws(' ', r.after ->> 'first_name', r.after ->> 'last_name'), ''), 'a record');
@@ -815,9 +854,10 @@ begin
       end if;
     elsif r.before is null then -- it was made by this change
       if cur is null then continue; end if;
-      if r.tbl = 'links' then delete from crm.links where id = r.row_id; continue; end if;
+      if r.tbl in ('links', 'segment_members') then execute format('delete from crm.%I where id = $1', r.tbl) using r.row_id; continue; end if;
       if exists (select 1 from crm.change_rows x join crm.changes h on h.id = x.change_id
                  where x.row_id = r.row_id and x.id > r.id and x.change_id <> p_id and h.status = 'applied' and x.before is not null) then
+        if soft then left_ := left_ + 1; continue; end if;
         raise exception 'changed_since: "%" was edited after this change. Archive it instead', who;
       end if;
       if r.tbl = 'pipelines' and exists (select 1 from crm.deals d where d.pipeline_id = r.row_id and d.archived_at is null)
@@ -826,14 +866,17 @@ begin
       end if;
       execute format('update crm.%I set archived_at = now() where id = $1 and archived_at is null', r.tbl) using r.row_id;
     elsif r.after is null then -- it was removed by this change
-      if r.tbl = 'links' then
-        insert into crm.links select * from jsonb_populate_record(null::crm.links, r.before) on conflict do nothing;
+      if r.tbl in ('links', 'segment_members') then
+        execute format('insert into crm.%1$I select * from jsonb_populate_record(null::crm.%1$I, $1) on conflict do nothing', r.tbl) using r.before;
       end if;
     else
-      back := '{}';
+      back := '{}'; moved := null;
       for k in select key from jsonb_each(r.after) where value is distinct from r.before -> key
           and key not in ('updated_at', 'status', 'stage_since', 'closed_at', 'completed_at', 'custom') loop
-        if cur -> k is distinct from r.after -> k then raise exception 'changed_since: "%" of "%" was changed again after this', k, who; end if;
+        if cur -> k is distinct from r.after -> k then
+          if soft then moved := k; continue; end if;
+          raise exception 'changed_since: "%" of "%" was changed again after this', k, who;
+        end if;
         back := back || jsonb_build_object(k, r.before -> k);
       end loop;
       if r.tbl = 'tasks' and r.after -> 'status' <> r.before -> 'status' then
@@ -844,19 +887,24 @@ begin
         cus := cur -> 'custom';
         for ck in select distinct key from (select jsonb_object_keys(r.after -> 'custom') key union select jsonb_object_keys(r.before -> 'custom')) z
             where r.after -> 'custom' -> key is distinct from r.before -> 'custom' -> key loop
-          if cus -> ck is distinct from r.after -> 'custom' -> ck then raise exception 'changed_since: "%" of "%" was changed again after this', ck, who; end if;
+          if cus -> ck is distinct from r.after -> 'custom' -> ck then
+            if soft then moved := ck; continue; end if;
+            raise exception 'changed_since: "%" of "%" was changed again after this', ck, who;
+          end if;
           cus := (cus - ck) || case when r.before -> 'custom' ? ck then jsonb_build_object(ck, r.before -> 'custom' -> ck) else '{}' end;
         end loop;
         back := back || jsonb_build_object('custom', cus);
       end if;
+      if moved is not null then left_ := left_ + 1; end if;
       if back <> '{}' then
         select string_agg(format('%I', z), ', ') into cols from jsonb_object_keys(back) z;
         execute format('update crm.%1$I set (%2$s) = (select %2$s from jsonb_populate_record(null::crm.%1$I, $1)) where id = $2', r.tbl, cols) using back, r.row_id;
       end if;
     end if;
   end loop;
-  perform set_config('crm.change_id', '', true), set_config('crm.quiet_links', 'off', true);
-  insert into crm.changes (id, actor_kind, actor, ops, status, undoes, reason) values (cid, 'owner', p_actor, '[]', 'applied', p_id, 'Undo') returning * into u;
+  perform set_config('crm.change_id', '', true), set_config('crm.quiet_links', 'off', true), set_config('crm.import_id', '', true);
+  insert into crm.changes (id, actor_kind, actor, ops, status, undoes, reason, note) values (cid, 'owner', p_actor, '[]', 'applied', p_id, 'Undo',
+    case when left_ > 0 then left_ || ' edited since the import and left as they are' end) returning * into u;
   update crm.changes set status = 'undone' where id = p_id;
   return u;
 end $$;

@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { type Json, type Obj, type Op, decide, undo } from '../api';
 import { type Field, NAME, OBJ, hrefOf, show, useRead, when } from '../lib';
+import { Totals } from './Import';
 import { By, Empty, FieldRow, Panel, Problem, useApp } from '../ui';
 
-const WAITS: Record<string, string> = { merge: 'merges records', delete: 'removes something', big_batch: 'a big batch', details: 'changes details', notes: 'adds notes', tasks: 'changes tasks', links: 'changes links', structure: 'changes fields or pipelines' };
+const WAITS: Record<string, string> = { merge: 'merges records', delete: 'removes something', big_batch: 'a big batch', details: 'changes details', notes: 'adds notes', tasks: 'changes tasks', links: 'changes links', structure: 'changes fields, pipelines or segments' };
 const HIDE = new Set(['id', 'created_at', 'updated_at', 'created_by', 'archived_at', 'merged_into', 'custom', 'stage_since', 'closed_at', 'completed_at', 'source_agent', 'source_ref', 'currency', 'change_id', 'seq', 'recorded_at', 'actor', 'actor_kind', 'data', 'retracted_at', 'position', 'standard', 'read_only', 'owner_id', 'assigned_to']);
-const WORD: Record<string, string> = { ...Object.fromEntries(Object.entries(OBJ).map(([t, o]) => [t, NAME[o].toLowerCase()])), links: 'link', fields: 'field', pipelines: 'pipeline', stages: 'stage', activities: 'timeline entry' };
+const WORD: Record<string, string> = { ...Object.fromEntries(Object.entries(OBJ).map(([t, o]) => [t, NAME[o].toLowerCase()])), links: 'link', fields: 'field', pipelines: 'pipeline', stages: 'stage', activities: 'timeline entry', segments: 'segment', segment_members: 'segment member' };
 
 /** What one row of the database looked like before and after, in words. */
 function Row({ r }: { r: Json }) {
@@ -22,7 +23,7 @@ function Row({ r }: { r: Json }) {
 function Change({ id, open }: { id: string; open: boolean }) {
   const { data: c, error } = useRead('change', { id }), { attempt, say } = useApp(), [all, setAll] = useState(open), [editing, setEditing] = useState(false), [note, setNote] = useState(''), [busy, setBusy] = useState(false);
   if (!c) return <li className="change"><Problem text={error} /></li>;
-  const waiting = ['pending', 'failed'].includes(c.status), rows = (c.rows as Json[]).filter((r) => r.tbl !== 'links' || c.rows.length < 6), shown = all ? rows : rows.slice(0, 4);
+  const waiting = ['pending', 'failed'].includes(c.status), rows = (c.rows as Json[]).filter((r) => r.tbl !== 'segment_members' && (r.tbl !== 'links' || c.rows.length < 6)), shown = all ? rows : rows.slice(0, 4);
   const act = async (ok: boolean, ops: Op[] | null = null) => {
     setBusy(true); const r = await attempt(decide(id, ok, note || null, ops)); setBusy(false);
     if (r) say(r.status === 'failed' ? `It could not be saved: ${r.reason}` : ok ? 'Approved and saved' : 'Rejected', r.status === 'failed' ? { bad: true } : ok ? { undo: id } : {});
@@ -33,9 +34,10 @@ function Change({ id, open }: { id: string; open: boolean }) {
       <p><By who={c.by} kind={c.by_kind} /> <small>{when(c.created_at)}{c.asked_by && ` · says it is for ${c.asked_by}`}{c.edited && ' · edited by you'}</small>
         {c.waits_for.map((w: string) => <span key={w} className="tag">{WAITS[w] ?? w}</span>)}{!waiting && <span className="tag">{c.status === 'applied' ? 'saved' : c.status}</span>}</p>
       {c.reason && <p className="long">{c.reason}</p>}{c.status === 'failed' && <Problem text={`Saving failed: ${c.note}`} />}{c.status === 'rejected' && c.note && <p>Your note: {c.note}</p>}
+      {c.import?.rows_processed != null && <><p><b>Import: {c.import.name}</b></p><Totals s={c.import} waiting={waiting} /></>}
       <ul className="rows">{shown.map((r, i) => <Row key={i} r={r} />)}</ul>
-      {rows.length > shown.length && <button className="link" onClick={() => setAll(true)}>Show all {rows.length}</button>}
-      {waiting && <div className="actions"><button className="main" disabled={busy} onClick={() => void act(true)}>Approve</button><button disabled={busy} onClick={() => void act(false)}>Reject</button><button disabled={busy} onClick={() => setEditing(true)}>Edit first</button>
+      {rows.length > shown.length && <button className="link" onClick={() => setAll(true)}>{c.import && rows.length >= 200 ? 'Show the first 200' : `Show all ${rows.length}`}</button>}
+      {waiting && <div className="actions"><button className="main" disabled={busy} onClick={() => void act(true)}>Approve</button><button disabled={busy} onClick={() => void act(false)}>Reject</button>{!c.import && <button disabled={busy} onClick={() => setEditing(true)}>Edit first</button>}
         <input aria-label="Note to the bot" placeholder="Note to the bot (optional)" value={note} onChange={(e) => setNote(e.target.value)} /></div>}
       {c.status === 'applied' && !c.undoes && <div className="actions"><button onClick={() => void attempt(undo(id), 'Undone')}>Undo</button></div>}
       {editing && <EditOps ops={c.ops} onClose={() => setEditing(false)} onSave={(ops) => void act(true, ops)} />}

@@ -1,11 +1,13 @@
-import { Building2, CheckSquare, Handshake, Home as HomeIcon, Inbox, PanelLeft, Search, Settings as Gear, Users } from 'lucide-react';
+import { Building2, CheckSquare, Ellipsis, FileUp, Handshake, Home as HomeIcon, Inbox, Layers, PanelLeft, Search, Settings as Gear, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { type Json, type Session, api, explain, manage } from './api';
-import { OBJ, type Schema, go, hrefOf, useDebounced, useRead, useRoute, useStored } from './lib';
+import { type Json, type Obj, type Session, api, explain, manage } from './api';
+import { OBJ, PLURAL, type Schema, go, hrefOf, useDebounced, useRead, useRoute, useStored } from './lib';
 import { Deals } from './pages/Deals';
 import { Home } from './pages/Home';
+import { Import } from './pages/Import';
 import { RecordPage } from './pages/Record';
 import { Review } from './pages/Review';
+import { Segments } from './pages/Segments';
 import { Settings } from './pages/Settings';
 import { SignIn } from './pages/SignIn';
 import { TablePage } from './pages/Table';
@@ -21,7 +23,9 @@ export function App() {
   return <Shell />;
 }
 
-const NAV = [['', 'Home', HomeIcon], ['contacts', 'Contacts', Users], ['companies', 'Companies', Building2], ['deals', 'Deals', Handshake], ['tasks', 'Tasks', CheckSquare], ['review', 'Review', Inbox], ['settings', 'Settings', Gear]] as const;
+const NAV = [['', 'Home', HomeIcon], ['contacts', 'Contacts', Users], ['companies', 'Companies', Building2], ['deals', 'Deals', Handshake], ['tasks', 'Tasks', CheckSquare], ['review', 'Review', Inbox], ['segments', 'Segments', Layers], ['import', 'Import', FileUp], ['settings', 'Settings', Gear]] as const;
+// a phone has room for five and the rest behind More
+const REST = ['companies', 'segments', 'import', 'settings'];
 
 function Shell() {
   const { data: schema, error } = useRead<Schema>('schema'), { data: waiting } = useRead<Json[]>('changes', { status: 'open', limit: 100 }), { data: views } = useRead<Json[]>('views');
@@ -36,17 +40,19 @@ function Shell() {
         <nav aria-label="Main">
           <button className="icon fold" aria-label={small ? 'Widen the menu' : 'Narrow the menu'} onClick={() => setSmall(!small)}><PanelLeft size={20} /></button>
           {NAV.map(([p, label, Icon]) => (
-            <a key={p} href={`#/${p}`} aria-current={page === p ? 'page' : undefined} title={label}>
+            <a key={p} href={`#/${p}`} className={REST.includes(p) ? 'rest' : undefined} aria-current={page === p ? 'page' : undefined} title={label}>
               <Icon size={20} aria-hidden /><span>{label}</span>
               {p === 'review' && !!waiting?.length && <b className="count" aria-label={`${waiting.length} waiting`}>{waiting.length}</b>}
             </a>))}
-          {!!pinned.length && <div className="pins"><h2>Pinned</h2>{pinned.map((v) => <a key={v.id} href={`#/${{ contact: 'contacts', company: 'companies', deal: 'deals', task: 'tasks' }[v.object as string]}?view=${v.id}`}><span>{v.name}</span></a>)}</div>}
+          <a href="#/more" className="more" aria-current={page === 'more' || REST.includes(page) ? 'page' : undefined}><Ellipsis size={20} aria-hidden /><span>More</span></a>
+          {!!pinned.length && <div className="pins"><h2>Pinned</h2>{pinned.map((v) => <a key={v.id} href={viewHref(v)}><span>{v.name}</span></a>)}</div>}
         </nav>
         <div className="body">
           <div className="top"><GlobalSearch />{api().demo && <span className="demo">Made-up data. A reload starts over.</span>}</div>
           <main>
-            {page === '' ? <Home /> : page === 'tasks' ? <Tasks query={query} /> : page === 'review' ? <Review id={id} /> : page === 'settings' ? <Settings tab={id} />
-              : obj && id ? <RecordPage key={id} object={obj} id={id} /> : page === 'deals' && query.get('as') !== 'table' && !query.get('view') ? <Deals />
+            {page === '' ? <Home /> : page === 'tasks' ? <Tasks query={query} /> : page === 'review' ? <Review id={id} /> : page === 'settings' ? <Settings tab={id} /> : page === 'segments' ? <Segments /> : page === 'import' ? <Import />
+              : page === 'more' ? <><h1>More</h1><ul className="menu">{NAV.filter(([p]) => REST.includes(p)).map(([p, label, Icon]) => <li key={p}><a href={`#/${p}`}><Icon size={20} aria-hidden /> {label}</a></li>)}{pinned.map((v) => <li key={v.id}><a href={viewHref(v)}>{v.name}</a></li>)}</ul></>
+              : obj && id ? <RecordPage key={id} object={obj} id={id} /> : page === 'deals' && query.get('as') !== 'table' && !query.get('view') && !query.get('segment') ? <Deals />
               : obj ? <TablePage key={page + query.toString()} object={obj} query={query} views={(views ?? []).filter((v) => v.object === obj)} /> : <Problem text="There is no such page." />}
           </main>
         </div>
@@ -54,6 +60,8 @@ function Shell() {
     </AppProvider>
   );
 }
+
+const viewHref = (v: Json) => `#/${PLURAL[v.object as Obj]}?view=${v.id}`;
 
 function GlobalSearch() {
   const [q, set] = useState(''), dq = useDebounced(q), { data } = useRead<Json[]>(dq.trim() ? 'search' : null, { q: dq });

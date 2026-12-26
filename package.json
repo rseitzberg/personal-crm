@@ -13,6 +13,7 @@
     "build": "tsc -p web && vite build web --outDir ../dist --emptyOutDir",
     "build:demo": "VITE_DEMO=1 vite build web --outDir ../dist-demo --emptyOutDir",
     "build:site": "node scripts/build-site.mjs",
+    "db:local": "supabase start -x studio,realtime,logflare,vector,imgproxy,supavisor,mailpit,storage-api,postgres-meta && DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres scripts/apply.sh",
     "typecheck": "tsc -p web",
     "test": "vitest run",
     "test:browser": "playwright test",

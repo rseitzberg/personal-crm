@@ -2,6 +2,7 @@
 // WebAssembly, so the real engine cannot run inside the page there. It answers the same calls with the same
 // shapes. The rules that count are the ones in supabase/migrations, which have their own tests.
 import type { Json, Obj, Op } from '../api';
+import importSql from '../../../supabase/migrations/20261226220150_import_and_segments.sql?raw';
 import tablesSql from '../../../supabase/migrations/20261226220000_tables.sql?raw';
 
 type Row = Json & { id: string };
@@ -21,15 +22,17 @@ const pad = (n: number) => String(n).padStart(2, '0');
 const localDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const today = (plus = 0) => { const d = new Date(); d.setDate(d.getDate() + plus); return localDay(d); };
 
+/** Which field a heading means, from the migration for the same reason. */
+const HEADS = Object.fromEntries(['person', 'firm'].map((n) => [n, JSON.parse(importSql.match(new RegExp(`${n} jsonb := '({[^']*})'`))![1])])) as Record<string, Record<string, string>>;
 /** The built-in fields, read from the migration so that there is one list. */
 const builtIn = () => [...tablesSql.matchAll(/^\s*\('(contact|company|deal|task)','(\w+)','((?:[^']|'')*)','(\w+)',(\d+),'(\[.*?\])',(true|false),(true|false)\)/gm)]
   .map(([, object, key, label, type, position, options, , ro]) => ({ id: uuid(), object, key, label: label.replaceAll("''", "'"), type, position: +position, options: JSON.parse(options), standard: true, read_only: ro === 'true', archived_at: null }));
 
 export function createEngine(ownerId: string) {
-  const db: Record<string, Map<string, Row>> = Object.fromEntries(['contacts', 'companies', 'deals', 'tasks', 'links', 'fields', 'pipelines', 'stages', 'activities', 'activity_links', 'views', 'bots'].map((t) => [t, new Map()]));
+  const db: Record<string, Map<string, Row>> = Object.fromEntries(['contacts', 'companies', 'deals', 'tasks', 'links', 'fields', 'pipelines', 'stages', 'activities', 'activity_links', 'views', 'bots', 'segments', 'segment_members'].map((t) => [t, new Map()]));
   const settings: Json = { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago', currency: 'USD', bulk_limit: 10, approval: { details: 'auto', notes: 'auto', tasks: 'auto', links: 'auto', structure: 'auto' } };
   const changes: Json[] = [];
-  let log: Touched[] | null = null, who = { kind: 'owner', name: 'You' }, seq = 0, quiet = false;
+  let log: Touched[] | null = null, who = { kind: 'owner', name: 'You' }, seq = 0, quiet = false, importing = '';
   const all = (t: string) => [...db[t].values()], live = (t: string) => all(t).filter((r) => !r.archived_at);
   const now = () => new Date().toISOString();
 
@@ -54,11 +57,11 @@ export function createEngine(ownerId: string) {
   };
   const brief = (o: string, id?: string | null) => (id ? { object: o, id, title: title(o, id) } : null);
   const activity = (kind: string, name: string | null, body: string | null, data: Json, on: Json[], at?: string | null) => {
-    const a = put('activities', { id: uuid(), seq: ++seq, kind, at: at ? new Date(at).toISOString() : now(), title: name, body, data, actor: who.name, actor_kind: who.kind, retracted_at: null });
+    const a = put('activities', { id: uuid(), seq: ++seq, kind, at: at ? new Date(at).toISOString() : now(), title: name, body, data: importing ? { ...data, import: importing } : data, actor: who.name, actor_kind: who.kind, retracted_at: null });
     for (const o of on) if (o.id) put('activity_links', { id: uuid(), activity_id: a.id, object: o.object, object_id: o.id });
     return a.id;
   };
-  const linked = (kind: string, l: Json) => { const ends = ENDS.filter((o) => l[`${o}_id`]).map((o) => brief(o, l[`${o}_id`])!); activity(kind, null, null, { ends }, ends); };
+  const linked = (kind: string, l: Json) => { if (importing) return; const ends = ENDS.filter((o) => l[`${o}_id`]).map((o) => brief(o, l[`${o}_id`])!); activity(kind, null, null, { ends }, ends); };
   const taskEnds = (t: Json) => [{ object: 'task', id: t.id }, ...ENDS.map((o) => ({ object: o, id: t[`${o}_id`] }))];
   const fieldsOf = (o: string) => live('fields').filter((f) => f.object === o).sort((a, b) => a.position - b.position);
   const flat = (r: Json): Json => ({ ...r.custom, ...Object.fromEntries(Object.entries(r).filter(([k]) => k !== 'custom')) });
@@ -177,6 +180,7 @@ export function createEngine(ownerId: string) {
     for (const x of all('links').filter((z) => z[col] === lose)) { const other = ENDS.find((e) => e !== o && x[`${e}_id`])!; drop('links', x.id); setLink({ object: o, id: keep }, { object: other, id: x[`${other}_id`] }, null); }
     for (const x of all('tasks').filter((z) => z[col] === lose)) put('tasks', { ...x, [col]: keep });
     for (const x of all('activity_links').filter((z) => z.object === o && z.object_id === lose)) put('activity_links', { ...x, id: uuid(), object_id: keep });
+    for (const x of all('segment_members').filter((z) => z.record_id === lose)) join(x.segment_id, keep);
     quiet = was; activity('merged', title(o, keep), null, { object: o, from: name, from_id: lose }, [{ object: o, id: keep }]);
   }
 
@@ -238,10 +242,147 @@ export function createEngine(ownerId: string) {
         if (live('stages').filter((x) => x.pipeline_id === s.pipeline_id && x.kind === s.kind).length < 2) fail('locked: a pipeline needs at least one open, one won and one lost stage');
         put('stages', { ...s, archived_at: now() }); return {};
       }
+      case 'import': return runImport(op);
+      case 'create_segment': case 'update_segment': case 'archive_segment': case 'segment_add': case 'segment_remove': return segmentOp(op, ref);
       default: return fail(`unknown_op: ${op.op}`);
     }
   }
-  const classOf = (op: Op) => (['create', 'update', 'upsert'].includes(op.op) ? (op.object === 'task' ? 'tasks' : 'details') : op.op === 'log' ? 'notes' : op.op === 'complete_task' ? 'tasks' : /^(un)?link$/.test(op.op) ? 'links' : op.op === 'merge' ? 'merge' : /^archive|^retract/.test(op.op) ? 'delete' : op.op === 'restore' ? 'details' : 'structure');
+
+  // ------------------------------------------------------------ segments
+  const segment = (x: any) => live('segments').find((s) => s.id === x) ?? live('segments').find((s) => s.name.toLowerCase() === String(x).trim().toLowerCase()) ?? fail(`not_found: no segment "${x}"`);
+  const join = (s: string, id: string) => { if (all('segment_members').some((m) => m.segment_id === s && m.record_id === id)) return 0; put('segment_members', { id: uuid(), segment_id: s, record_id: id }); return 1; };
+  const members = (s: Json) => live(TBL[s.object]).filter((r) => passes(s.object, r, { segment: s.id }));
+  /** Refuses rules that cannot run, or that lead back to where they started. */
+  const tryRules = (o: string, f: Json | undefined, seen: string[] = []): void => {
+    for (const x of f?.and ?? f?.or ?? []) tryRules(o, x, seen);
+    if (f?.not) tryRules(o, f.not, seen);
+    if (f?.field) typeOf(o, f.field);
+    if (f?.segment) { const s = segment(f.segment); if (s.object !== o) fail(`bad_filter: the segment "${s.name}" holds another kind of record`); if (seen.includes(s.id)) fail('bad_filter: too deep'); if (s.kind === 'active') tryRules(o, s.filter, [...seen, s.id]); }
+  };
+  const addSegment = (o: string, name: string, kind: string, filter: Json | null) => {
+    if (live('segments').some((s) => s.object === o && s.name.toLowerCase() === name.trim().toLowerCase())) fail('taken: there is already a segment with that name');
+    return put('segments', { id: uuid(), object: o, name: name.trim(), kind, filter, created_by: who.name, ...stamp() });
+  };
+  function segmentOp(op: Op, ref: (x: any) => any): Json {
+    const rules = op.filter && Object.keys(op.filter).length > 0; let s: Row, n = 0;
+    if (op.op === 'create_segment') {
+      const o = op.object ?? 'contact', kind = op.kind ?? (op.filter ? 'active' : 'static');
+      if (kind === 'active' && !rules) fail('bad_filter: an active segment needs at least one rule');
+      tryRules(o, op.filter); s = addSegment(o, op.name, kind, kind === 'active' ? op.filter : null);
+      if (kind === 'static' && rules) for (const r of live(TBL[o]).filter((x) => passes(o, x, op.filter))) join(s.id, r.id);
+    } else s = segment(ref(op.id));
+    if (op.op === 'update_segment') {
+      if (op.filter && s.kind === 'static') fail('bad_value: a static segment has no rules; add or remove records instead');
+      if (op.filter && !rules) fail('bad_filter: an active segment needs at least one rule');
+      if (op.name && live('segments').some((x) => x.id !== s.id && x.object === s.object && x.name.toLowerCase() === op.name.trim().toLowerCase())) fail('taken: there is already a segment with that name');
+      s = put('segments', { ...s, name: op.name?.trim() ?? s.name, filter: op.filter ?? s.filter }); tryRules(s.object, { segment: s.id });
+    }
+    if (op.op === 'archive_segment') {
+      if ([...live('segments').filter((x) => x.id !== s.id).map((x) => x.filter), ...all('views').map((v) => v.definition)].some((x) => JSON.stringify(x ?? '').includes(s.id))) fail(`in_use: another segment or a saved view uses "${s.name}"`);
+      put('segments', { ...s, archived_at: now() });
+    }
+    if (op.records) {
+      if (s.kind !== 'static') fail(`bad_value: "${s.name}" fills itself from its rules; records cannot be added or removed by hand`);
+      for (const x of op.records) {
+        const id = liveId(s.object, ref(x));
+        if (op.op !== 'segment_remove') n += join(s.id, id); else for (const m of all('segment_members').filter((z) => z.segment_id === s.id && z.record_id === id)) { drop('segment_members', m.id); n++; }
+      }
+    }
+    return { segment: s.id, id: s.id, changed: n };
+  }
+
+  // ------------------------------------------------------------ imports
+  const bare = (s: any) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  function guessMap(columns: string[]): (string | null)[] {
+    const { person, firm } = HEADS, heads = columns.map(bare), used: string[] = [];
+    const firms = heads.some((h) => firm[h]) && !heads.some((h) => /^(e?mail|first|last|given|family|full|surname|contact|jobtitle|birthday)/.test(h));
+    return heads.map((h) => {
+      const k = /^email\d+(value|address)?$/.test(h) ? 'email' : /^phone\d+(value|number)?$/.test(h) ? 'phone' : h;
+      let t: string | null = firms ? (firm[k] ? `company.${firm[k]}` : k === 'name' ? 'company.name' : ['phone', 'address'].includes(person[k]) ? `company.${person[k]}` : null) : person[k] ? `contact.${person[k]}` : firm[k] ? `company.${firm[k]}` : null;
+      if (!t && k) for (const o of firms ? ['company', 'contact'] : ['contact', 'company']) { const f = fieldsOf(o).find((x) => !x.read_only && !['user', 'record'].includes(x.type) && [bare(x.label), bare(x.key), o + bare(x.label)].includes(k)); if (f) { t = `${o}.${f.key}`; break; } }
+      if (t && used.includes(t)) t = ({ 'contact.email': 'contact.more_emails', 'contact.phone': 'contact.more_phones', 'contact.note': t } as Record<string, string>)[t] ?? null;
+      if (t) used.push(t); return t;
+    });
+  }
+  function importOne(o: string, given: Json, keep: string[], update: boolean): { id: string; skipped?: boolean } {
+    let v = { ...given }; const unnamed = o === 'company' && !v.name; if (unnamed) v.name = domainOf(v.domain ?? v.website);
+    let id = findMatch(o, v); const as = (x: any) => x;
+    if (!id && o === 'contact' && !v.email && !v.phone) { const ms = matches(o, v); if (ms.length === 1) id = ms[0].id; }
+    if (!id) return { id: save(o, null, v, as) };
+    if (!update) return { id, skipped: true };
+    if (unnamed) delete v.name;
+    const cur = flat(db[TBL[o]].get(id)!), low = (x: any) => String(x).trim().toLowerCase();
+    if (o === 'contact') for (const k of ['email', 'phone']) {
+      const more = `more_${k}s`, norm = k === 'email' ? low : digits;
+      if (v[k] && cur[k]) {
+        if (norm(v[k]) === norm(cur[k]) || cur[more].includes(low(v[k]))) delete v[k];
+        else if (keep.includes(k)) { v[more] = [...(v[more] ?? []), v[k]]; delete v[k]; } else v[more] = [...(v[more] ?? []), cur[k]];
+      }
+      if (v[more]) { const xs = [...new Set([...cur[more], ...v[more]].map((x: string) => (k === 'email' ? low(x) : x.trim())))].filter((x) => x !== (v[k] ?? cur[k])); if (xs.length) v[more] = xs; else delete v[more]; }
+    }
+    v = Object.fromEntries(Object.entries(v).filter(([k]) => /^more_/.test(k) || !(keep.includes(k) && cur[k] != null)));
+    if (Object.keys(v).length) save(o, id, v, as);
+    return { id };
+  }
+  function runImport(op: Op): Json {
+    const cols = op.columns as string[], rows = op.rows as any[][], update = op.update_existing ?? true, name = op.name?.trim() || `Import of ${today()}`;
+    if (!Array.isArray(cols) || !Array.isArray(rows)) fail('bad_import: send columns (headings) and rows (lists of values)');
+    if (!rows.length) fail('bad_import: there are no rows'); if (rows.length > 2000) fail('too_many: at most 2000 rows at a time');
+    const map: (string | null)[] = !op.map ? guessMap(cols) : Array.isArray(op.map) ? op.map : cols.map((c) => op.map[c] ?? null), used = map.filter(Boolean) as string[];
+    for (const t of used) {
+      const [o, k] = t.split('.'), f = TBL[o] && fieldsOf(o).find((x) => x.key === k);
+      if (!['contact.full_name', 'contact.note'].includes(t) && (!['contact', 'company'].includes(o) || !f || f.read_only || ['user', 'record'].includes(f.type))) fail(`bad_map: "${t}" is not a field to import into`);
+      if (used.filter((x) => x === t).length > 1 && !/note$|more_/.test(t)) fail(`bad_map: two columns go to "${t}"`);
+    }
+    if (!used.length) fail('bad_map: match at least one column to a field');
+    const keep = op.keep === true ? used : (op.keep ?? []) as string[], keepOf = (o: string) => [...keep, ...(keep.includes('contact.full_name') ? ['contact.first_name', 'contact.last_name'] : [])].filter((x) => x.startsWith(o)).map((x) => x.split('.')[1]);
+    const kc = keepOf('contact'), ko = keepOf('company'), about = used.some((t) => t.startsWith('contact.')) ? 'contact' : 'company', errors: Json[] = [], ids = new Set<string>(), from = log!.length;
+    const heading = (t: string) => cols[map.indexOf(t)] ?? cols[map.indexOf('contact.full_name')];
+    // drops the cells that do not fit and names them, so the rest of the row still gets in
+    const put1 = (o: string, v: Json, k: string[], line: number, enough: (x: Json) => boolean) => {
+      const ok = Object.fromEntries(Object.entries(v).filter(([key, x]) => { const f = fieldsOf(o).find((z) => z.key === key)!; try { check(f, x); return true; } catch { errors.push({ row: line, column: heading(`${o}.${key}`), value: String(x).slice(0, 80), problem: f.type === 'enum' ? `is not one of the choices for ${f.label}` : `does not fit ${f.label}` }); return false; } }));
+      return enough(ok) ? importOne(o, ok, k, update) : null;
+    };
+    let done = 0, failed = 0, here = 0; importing = uuid();
+    try {
+      rows.forEach((r, n) => {
+        const c: Json = {}, firm: Json = {}, line = n + 2, notes: string[] = [], mark = log!.length;
+        map.forEach((t, i) => {
+          const v = String(r[i] ?? '').trim(); if (!t || !v) return;
+          const [o, k] = t.split('.'), parts = v.split(/\s*:::\s*/);
+          if (k === 'note') notes.push(v);
+          else if (k === 'full_name') { const w = v.split(/\s+/); c.first_name ??= w.length > 1 ? w.slice(0, -1).join(' ') : v; if (w.length > 1) c.last_name ??= w.at(-1); }
+          else if (/^more_/.test(k)) c[k] = [...(c[k] ?? []), ...parts];
+          else if (o === 'contact' && (k === 'email' || k === 'phone')) { c[k] = parts[0]; if (parts.length > 1) c[`more_${k}s`] = [...(c[`more_${k}s`] ?? []), ...parts.slice(1)]; }
+          else (o === 'contact' ? c : firm)[k] = v;
+        });
+        if (!Object.keys(c).length && !Object.keys(firm).length) return;
+        done++;
+        try {
+          const f = firm.name || firm.domain || firm.website ? put1('company', firm, ko, line, (x) => x.name || x.domain || x.website) : null;
+          if (Object.keys(c).length && ![c.first_name, c.last_name, c.email, c.phone].some(Boolean)) fail('the contact has no name, email or phone');
+          const p = Object.keys(c).length ? put1('contact', c, kc, line, (x) => [x.first_name, x.last_name, x.email, x.phone].some(Boolean) || fail('the contact has no name, email or phone')) : null;
+          if (p && f) setLink({ object: 'contact', id: p.id }, { object: 'company', id: f.id }, null);
+          const note = notes.join('\n');
+          if (p && note && !p.skipped && !all('activity_links').some((l) => l.object_id === p.id && db.activities.get(l.activity_id)!.body === note && !db.activities.get(l.activity_id)!.retracted_at)) activity('note', null, note, {}, [{ object: 'contact', id: p.id }]);
+          if (p?.skipped || (!p && f?.skipped)) here++;
+          const id = about === 'contact' ? p?.id : f?.id; if (id) ids.add(id);
+        } catch (e) {
+          takeBack(log!.splice(mark)); failed++;
+          const m = (e as Error).message; errors.push({ row: line, problem: m.startsWith('ambiguous') ? 'matches more than one record that is already here' : m.replace(/^[a-z_]+: /, '') });
+        }
+      });
+      const made = new Set<string>(), changed = new Set<string>(), count = (tbl: string) => [...made].filter((x) => x.startsWith(tbl)).length;
+      for (const x of log!.slice(from)) if (['contacts', 'companies', 'links'].includes(x.tbl)) (x.before ? changed : made).add(`${x.tbl}|${x.id}`);
+      const sid = op.segment?.trim() && addSegment(about, op.segment, 'static', null).id; if (sid) for (const id of ids) join(sid, id);
+      const s = { name, rows_processed: done, records_created: count('contacts') + count('companies'), contacts_created: count('contacts'), companies_created: count('companies'), records_updated: [...changed].filter((x) => !made.has(x) && !x.startsWith('links')).length,
+        associations_created: count('links'), rows_already_here: here, rows_failed: failed, error_count: errors.length, errors: errors.slice(0, 100) };
+      activity('imported', name, null, { created: s.records_created, updated: s.records_updated, failed }, []);
+      return copy({ import_id: importing, segment_id: sid || undefined, ...s });
+    } finally { importing = ''; }
+  }
+  const classOf = (op: Op) => (op.op === 'import' ? 'details' : ['create', 'update', 'upsert'].includes(op.op) ? (op.object === 'task' ? 'tasks' : 'details') : op.op === 'log' ? 'notes' : op.op === 'complete_task' ? 'tasks' : /^(un)?link$/.test(op.op) ? 'links' : op.op === 'merge' ? 'merge' : /^archive|^retract/.test(op.op) ? 'delete' : op.op === 'restore' ? 'details' : 'structure');
+  const takeBack = (rows: Touched[]) => { for (const r of [...rows].reverse()) if (r.before) db[r.tbl].set(r.id, r.before); else db[r.tbl].delete(r.id); };
   /** Runs all steps or none, and says which rows they touched. */
   function run(ops: Op[], keep = true): { results: Json[]; rows: Touched[] } {
     const refs: Record<string, string> = {}, ref = (x: any) => (typeof x === 'string' && x.startsWith('$') ? refs[x.slice(1)] ?? fail(`unknown_ref: ${x} was not made earlier in this change`) : x);
@@ -252,7 +393,7 @@ export function createEngine(ownerId: string) {
       ok = keep; return { results, rows };
     } finally {
       log = null;
-      if (!ok) for (const r of [...rows].reverse()) if (r.before) db[r.tbl].set(r.id, r.before); else db[r.tbl].delete(r.id);
+      if (!ok) takeBack(rows);
     }
   }
   const summary = (c: Json) => ({ review_id: c.id, status: c.status === 'applied' ? 'approved' : c.status, waits_for: c.waits_for, reason: c.note, results: c.results });
@@ -260,10 +401,11 @@ export function createEngine(ownerId: string) {
   function submit(ops: Op[], meta: Json = {}, bot?: Row) {
     who = bot ? { kind: 'bot', name: bot.name } : { kind: 'owner', name: 'You' };
     const waits = new Set<string>(); if (bot) for (const op of ops) { const k = classOf(op); if (settings.approval[k] !== 'auto') waits.add(k); }
-    let r = run(ops, !waits.size);
-    if (bot) { const n = r.rows.filter((x) => !x.before && ['contacts', 'companies', 'deals'].includes(x.tbl)).length; if (n > settings.bulk_limit) { if (!waits.size) for (const x of [...r.rows].reverse()) if (x.before) db[x.tbl].set(x.id, x.before); else db[x.tbl].delete(x.id); waits.add('big_batch'); } }
+    const dry = !!meta.dry_run, r = run(ops, !waits.size && !dry), totals = r.results.filter((x) => x.rows_processed != null).map(({ import_id: _, segment_id: _s, ...x }) => x);
+    if (dry) { who = { kind: 'owner', name: 'You' }; return { status: 'preview', results: r.results }; }
+    if (bot) { const n = r.rows.filter((x) => !x.before && ['contacts', 'companies', 'deals'].includes(x.tbl)).length; if (n > settings.bulk_limit) { if (!waits.size) takeBack(r.rows); waits.add('big_batch'); } }
     const c = { id: uuid(), seq: ++seq, by: who.name, by_kind: who.kind, asked_by: meta.asked_by ?? null, reason: meta.reason ?? null, source_ref: meta.source_ref ?? null, status: waits.size ? 'pending' : 'applied', waits_for: [...waits], note: null, edited: false, undoes: null,
-      created_at: now(), decided_at: null, ops: copy(ops), touched: r.rows, results: waits.size ? null : r.results };
+      created_at: now(), decided_at: null, ops: copy(ops), touched: r.rows, results: !waits.size ? r.results : totals.length ? totals : null };
     changes.push(c); who = { kind: 'owner', name: 'You' };
     return summary(c);
   }
@@ -278,31 +420,35 @@ export function createEngine(ownerId: string) {
   }
   function undo(id: string) {
     const c = change(id); if (c.status !== 'applied' || c.undoes) fail('cannot_undo: only a saved change can be undone');
-    const VOLATILE = new Set(['updated_at', 'stage_since', 'closed_at', 'completed_at']), rows: Touched[] = (log = []); let ok = false;
+    const VOLATILE = new Set(['updated_at', 'stage_since', 'closed_at', 'completed_at']), rows: Touched[] = (log = []), soft = c.ops[0]?.op === 'import'; let ok = false, left = 0;
     const nameOf = (r: Json) => r.name ?? r.title ?? r.label ?? ([r.first_name, r.last_name].filter(Boolean).join(' ') || 'a record');
+    if (soft) importing = id;
     try {
+      const later = new Set(changes.filter((h) => h.seq > c.seq && h.status === 'applied').flatMap((h) => (h.touched ?? []).filter((x: Touched) => x.before).map((x: Touched) => x.id)));
       for (const r of [...(c.touched as Touched[])].reverse()) {
         const cur = db[r.tbl].get(r.id);
         if (r.tbl === 'activities') { if (cur && AUTHORED.includes(cur.kind)) put('activities', { ...cur, retracted_at: r.before ? r.before.retracted_at : now() }); continue; }
         if (r.tbl === 'activity_links') { if (!(c.touched as Touched[]).some((x) => x.tbl === 'activities' && x.id === r.after?.activity_id)) drop(r.tbl, r.id); continue; }
-        if (r.tbl === 'links') { quiet = true; if (!r.before) drop('links', r.id); else put('links', r.before); quiet = false; continue; }
+        if (r.tbl === 'links' || r.tbl === 'segment_members') { quiet = true; if (!r.before) drop(r.tbl, r.id); else put(r.tbl, r.before); quiet = false; continue; }
         if (!cur) continue;
         if (!r.before) {
-          if (changes.some((h) => h.seq > c.seq && h.status === 'applied' && h.touched?.some((x: Touched) => x.id === r.id && x.before))) fail(`changed_since: "${nameOf(cur)}" was edited after this change. Archive it instead`);
+          if (later.has(r.id) && soft) { left++; continue; }
+          if (later.has(r.id)) fail(`changed_since: "${nameOf(cur)}" was edited after this change. Archive it instead`);
           put(r.tbl, { ...cur, archived_at: now() }); continue;
         }
-        const next: Json = copy(cur), back = (to: Json, a: Json, b: Json) => { for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+        const next: Json = copy(cur); let moved = false; const back = (to: Json, a: Json, b: Json) => { for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
           if (k === 'custom') { back(to.custom, a.custom, b.custom); continue; }
           if (same(a[k], b[k])) continue;
+          if (!VOLATILE.has(k) && !same(to[k], a[k]) && soft) { moved = true; continue; }
           if (!VOLATILE.has(k) && !same(to[k], a[k])) fail(`changed_since: "${k}" of "${nameOf(cur)}" was changed again after this`);
           if (b[k] === undefined) delete to[k]; else to[k] = b[k];
         } };
-        back(next, r.after!, r.before); put(r.tbl, next as Row);
+        back(next, r.after!, r.before); put(r.tbl, next as Row); if (moved) left++;
       }
       ok = true;
-    } finally { log = null; quiet = false; if (!ok) for (const r of [...rows].reverse()) if (r.before) db[r.tbl].set(r.id, r.before); else db[r.tbl].delete(r.id); }
+    } finally { log = null; quiet = false; importing = ''; if (!ok) takeBack(rows); }
     c.status = 'undone';
-    const u = { id: uuid(), seq: ++seq, by: 'You', by_kind: 'owner', reason: 'Undo', status: 'applied', waits_for: [], undoes: id, created_at: now(), ops: [], touched: rows, results: [] };
+    const u = { id: uuid(), seq: ++seq, by: 'You', by_kind: 'owner', reason: 'Undo', status: 'applied', waits_for: [], note: left ? `${left} edited since the import and left as they are` : null, undoes: id, created_at: now(), ops: [], touched: rows, results: [] };
     changes.push(u); return summary(u);
   }
 
@@ -318,6 +464,7 @@ export function createEngine(ownerId: string) {
     if (f.or) return !f.or.length || f.or.some((x: Json) => passes(o, r, x));
     if (f.not) return !passes(o, r, f.not);
     if (f.linked) return neighbours(o, r.id, f.linked).some((x: Row) => (!f.id || x.id === f.id) && passes(f.linked, x, f.where));
+    if (f.segment) { const s = segment(f.segment); return s.kind === 'active' ? passes(o, r, s.filter) : all('segment_members').some((m) => m.segment_id === s.id && m.record_id === r.id); }
     const ty = typeOf(o, f.field), op = f.op ?? 'eq'; let v = valueOf(o, r, f.field), t = f.value === 'me' ? ownerId : f.value;
     const none = v == null || (Array.isArray(v) && !v.length);
     if (op === 'empty') return none; if (op === 'not_empty') return !none;
@@ -356,16 +503,20 @@ export function createEngine(ownerId: string) {
   const entry = (a: Row) => ({ id: a.id, seq: a.seq, kind: a.kind, at: a.at, title: a.title, body: a.body, data: a.data, by: a.actor, by_kind: a.actor_kind, on: all('activity_links').filter((l) => l.activity_id === a.id).map((l) => brief(l.object, l.object_id)) });
   function timeline(p: Json) {
     const ids = p.object && new Set(all('activity_links').filter((l) => l.object === p.object && l.object_id === liveId(p.object, p.id)).map((l) => l.activity_id)), lim = p.limit ?? 50;
-    const items = all('activities').filter((a) => !a.retracted_at && (!ids || ids.has(a.id)) && (!p.kinds || p.kinds.includes(a.kind))).sort((a, b) => (a.at === b.at ? b.seq - a.seq : a.at < b.at ? 1 : -1)).slice(0, lim).map(entry);
+    const items = all('activities').filter((a) => !a.retracted_at && (ids ? ids.has(a.id) : !a.data?.import || a.kind === 'imported') && (!p.kinds || p.kinds.includes(a.kind))).sort((a, b) => (a.at === b.at ? b.seq - a.seq : a.at < b.at ? 1 : -1)).slice(0, lim).map(entry);
     return { items, more: items.length === lim };
   }
   const reads: Record<string, (p: Json) => any> = {
-    schema: () => ({ fields: Object.fromEntries(Object.keys(TBL).map((o) => [o, fieldsOf(o)])), pipelines: live('pipelines').sort((a, b) => a.position - b.position).map((p) => ({ id: p.id, name: p.name, stages: live('stages').filter((s) => s.pipeline_id === p.id).sort((a, b) => a.position - b.position) })), owners: [{ id: ownerId, name: 'You' }], ...settings }),
+    schema: () => ({ fields: Object.fromEntries(Object.keys(TBL).map((o) => [o, fieldsOf(o)])), pipelines: live('pipelines').sort((a, b) => a.position - b.position).map((p) => ({ id: p.id, name: p.name, stages: live('stages').filter((s) => s.pipeline_id === p.id).sort((a, b) => a.position - b.position) })), segments: live('segments').sort((a, b) => (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1)).map(({ id, name, object, kind }) => ({ id, name, object, kind })), owners: [{ id: ownerId, name: 'You' }], ...settings }),
     list, timeline,
+    segments: (p) => live('segments').filter((s) => (!p.id || s.id === p.id) && (!p.object || s.object === p.object)).sort((a, b) => (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1)).map((s) => ({ ...s, member_count: members(s).length })),
+    segment_preview: (p) => { tryRules(p.object, p.filter); return list({ object: p.object, filter: p.filter, limit: 10 }); },
+    import_map: (p) => guessMap(p.columns),
+    imports: () => changes.filter((c) => c.ops[0]?.op === 'import' && ['applied', 'undone'].includes(c.status)).reverse().map((c) => ({ id: c.results[0].import_id, name: c.results[0].name, created_at: c.created_at, by: c.by, by_kind: c.by_kind, change_id: c.id, status: c.status, summary: c.results[0] })),
     record: (p) => {
       const o = p.object, id = liveId(o, p.id), r = db[TBL[o]].get(id)!;
       const links = o === 'task' ? [] : ENDS.filter((e) => e !== o).flatMap((e) => neighbours(o, id, e).map((x: Row) => ({ object: e, id: x.id, title: title(e, x.id), primary: all('links').some((l) => l.is_primary && l[`${o}_id`] === id && l[`${e}_id`] === x.id), info: { ...x, stage: db.stages.get(x.stage_id)?.name } })));
-      return { object: o, record: out(o, r), moved: id !== p.id, links, open_tasks: o === 'task' ? null : list({ object: 'task', filter: { and: [{ field: `${o}_id`, value: id }, { field: 'status', op: 'neq', value: 'completed' }] } }).rows };
+      return { object: o, record: out(o, r), moved: id !== p.id, links, segments: live('segments').filter((s) => s.object === o && passes(o, r, { segment: s.id })).map(({ id: sid, name, kind }) => ({ id: sid, name, kind })), open_tasks: o === 'task' ? null : list({ object: 'task', filter: { and: [{ field: `${o}_id`, value: id }, { field: 'status', op: 'neq', value: 'completed' }] } }).rows };
     },
     search: (p) => (p.q?.trim() ? Object.keys(TBL).flatMap((o) => list({ object: o, q: p.q, limit: 6 }).rows.map((x) => ({ object: o, id: x.id, title: x.title_, detail: o === 'contact' ? x.email ?? x.phone : o === 'company' ? x.domain : o === 'deal' ? x.links_.stage : x.status }))) : []),
     board: (p) => {
@@ -391,7 +542,7 @@ export function createEngine(ownerId: string) {
       const why = matches(o, a).filter((m) => m.id === b.id).map((m) => `same ${m.same}`); return why.length ? [{ object: o, a: brief(o, a.id), b: brief(o, b.id), why: why.join(', ') }] : [];
     }))),
     changes: (p) => changes.filter((c) => (!p.status || c.status === p.status || (p.status === 'open' && ['pending', 'failed'].includes(c.status))) && (!p.by_kind || c.by_kind === p.by_kind)).reverse().slice(0, p.limit ?? 30).map(({ touched: _, ops: _o, results: _r, ...c }) => c),
-    change: (p) => { const { touched, ...c } = change(p.id); return { ...c, rows: shown(touched) }; },
+    change: (p) => { const { touched, ...c } = change(p.id), i = c.ops[0]?.op === 'import'; return { ...c, ...(i && { import: { name: c.ops[0].name, ...c.results?.[0] }, ops: [{ ...c.ops[0], rows: undefined }] }), rows: shown(touched).slice(0, i ? 200 : undefined) }; },
     bots: () => all('bots').map(({ key: _, ...b }) => b),
     views: () => all('views').sort((a, b) => (a.name < b.name ? -1 : 1)),
     settings: () => settings,

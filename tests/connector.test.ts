@@ -61,3 +61,17 @@ test('plain JSON: the briefing, a report, a change, and clear errors', async () 
   expect(await call('crm_add_note', { person_id: r.body.results[0].id })).toMatchObject({ error: true, value: 'bad_value: missing text' });
   expect((await call('crm_add_note', { person_id: r.body.results[0].id, text: 'Hi' })).value.status).toBe('approved');
 });
+
+test('a bot imports CSV, objects or lists, checks first, and builds segments', async () => {
+  const csv = 'Name;Email;Company\n"Lane; Ada";ada@x.example;"Lane ""Best"" Ltd"\nBo Finn;bo@x.example;\n';
+  expect((await call('crm_import', { reason: 'x', csv, dry_run: true })).value).toMatchObject({ status: 'preview', results: [{ contacts_created: 2, companies_created: 1 }] });
+  expect((await http('/v1/list', { object: 'contact' })).body.total).toBe(0);
+  const done = (await call('crm_import', { reason: 'x', csv, segment: 'Fair', source_ref: 'f:1' })).value; expect(done).toMatchObject({ status: 'approved', results: [{ contacts_created: 2 }] });
+  expect((await call('crm_import', { reason: 'x', csv, segment: 'Fair', source_ref: 'f:1' })).value.review_id).toBe(done.review_id);
+  expect((await call('crm_list', { object: 'company' })).value.rows[0].name).toBe('Lane "Best" Ltd');
+  expect((await http('/v1/import', { reason: 'x', rows: [{ who: 'Cy Moss', mail: 'cy@x.example' }], map: { who: 'contact.full_name', mail: 'contact.email' } })).body).toMatchObject({ status: 'approved', results: [{ contacts_created: 1 }] });
+  expect((await http('/v1/import', { reason: 'x', columns: ['Email', 'Title'], rows: [['cy@x.example', 'Owner']] })).body.results[0].records_updated).toBe(1);
+  expect((await call('crm_segments')).value).toMatchObject([{ name: 'Fair', member_count: 2 }]);
+  expect((await call('crm_segment_preview', { object: 'contact', filter: { and: [{ segment: 'fair' }, { field: 'first_name', value: 'Bo' }] } })).value.total).toBe(1);
+  expect((await call('crm_import', { reason: 'x', csv: 'Shoe\n9\n' })).error).toBe(true);
+});

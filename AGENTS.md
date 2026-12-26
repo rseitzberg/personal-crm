@@ -8,5 +8,6 @@
 - It must work on an iPhone in Lockdown Mode: no WebAssembly, IndexedDB, FileReader, service workers, web push or the rest of the list in `tests/lockdown.mjs`. The browser tests take them away.
 - The demo's `web/src/demo/engine.ts` imitates the database in plain JavaScript. When the engine changes, change it too.
 - Our own code only. Ideas from other CRMs are fine; their code is not. Pull request 1 (built on Atomic CRM, MIT) is a reference, not a source.
+- Migrations run as `crm_migrator`, which has no access to the `auth` schema: use `crm.uid()` and `crm.jwt()`. A new table needs forced row-level security and the `ours` policy.
 - Until the CRM is hosted, migrations may be edited in place. After that, only add new ones.
 - Run the four checks in the README before you open a pull request.

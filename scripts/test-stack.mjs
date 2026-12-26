@@ -1,5 +1,5 @@
 // Checks what only a real Supabase can show: who gets in, the second step, the bot address, and signing in on screen.
-// Needs `npx supabase start`. Leaves its made-up test data behind; `npx supabase db reset` clears it.
+// Needs `npm run db:local`. Leaves its made-up test data behind; `npx supabase stop --no-backup` clears it.
 import { chromium } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
@@ -28,7 +28,7 @@ const user = async (name) => {
   return { email, id: r.body.id };
 };
 const signIn = async (email) => (await http('/auth/v1/token?grant_type=password', { body: { email, password } })).body.access_token;
-const own = ({ id }) => execFileSync('psql', [DB_URL, '-qv', 'ON_ERROR_STOP=1', '-c', `insert into crm.owners (user_id, name) values ('${id}', 'Test owner')`]);
+const own = ({ id }) => execFileSync('psql', [DB_URL, '-qv', 'ON_ERROR_STOP=1', '-c', `set role crm_migrator; insert into crm.owners (user_id, name) values ('${id}', 'Test owner')`]);
 let n = 0; const step = async (name, f) => { await f(); n++; console.log('ok  ', name); };
 const refused = (r, what) => assert.ok(r.status >= 400, `${what} was let in: ${r.status} ${JSON.stringify(r.body).slice(0, 300)}`);
 const CALLS = [['read', { action: 'dashboard', args: {} }], ['write', { ops: [], meta: {} }], ['manage', { action: 'add_bot', args: { name: 'x' } }], ['undo', { id: '00000000-0000-4000-8000-000000000001' }], ['decide', { id: '00000000-0000-4000-8000-000000000001', approve: true, note: null, ops: null }]];
@@ -74,6 +74,16 @@ await step('a bot saves, asks, and cannot decide; the owner approves and undoes'
   assert.equal((await rpc('undo', { id: del.review_id }, token)).status, 200); assert.ok(!(await gone()));
   await rpc('manage', { action: 'revoke_bot', args: { id: bot.id } }, token);
   refused(await http(`${fn}/v1/dashboard`, as(bot.key)), 'a bot that was turned off');
+});
+await step('2000 rows from a bot wait, are approved, and can be undone, without running out of time', async () => {
+  const bot = (await rpc('manage', { action: 'add_bot', args: { name: `Importer ${tag}` } }, token)).body, timed = async (what, f) => { const t = Date.now(), r = await f(); console.log(`     ${what}: ${((Date.now() - t) / 1000).toFixed(1)}s`); assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 300)); return r.body; };
+  const csv = ['First name,Last name,Email,Phone,Company', ...Array.from({ length: 2000 }, (_, i) => `P${i},Q${i},p${i}-${tag}@test.example,${3125200000 + i},Firm ${i % 200} ${tag}`)].join('\n');
+  const asked = await timed('send', () => http('/functions/v1/crm/v1/import', { headers: { authorization: `Bearer ${bot.key}` }, body: { reason: 'A check', csv } }));
+  assert.equal(asked.status, 'pending'); assert.equal(asked.results[0].contacts_created, 2000);
+  assert.equal((await timed('approve', () => rpc('decide', { id: asked.review_id, approve: true, note: null, ops: null }, token))).status, 'approved');
+  await timed('open the list', () => rpc('read', { action: 'list', args: { object: 'contact', limit: 50 } }, token)); await timed('home', () => rpc('read', { action: 'dashboard', args: {} }, token));
+  await timed('undo', () => rpc('undo', { id: asked.review_id }, token));
+  await rpc('manage', { action: 'revoke_bot', args: { id: bot.id } }, token);
 });
 await step('signing in on screen: password, scan, code, sign out, code again', async () => {
   const e = { ...process.env, VITE_SUPABASE_URL: url, VITE_SUPABASE_KEY: anon }, dir = '../node_modules/.stack-build';
