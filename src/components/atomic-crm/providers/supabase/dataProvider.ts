@@ -11,17 +11,17 @@ import type {
   ContactNote,
   Deal,
   DealNote,
+  GoogleAccount,
+  GoogleSyncResult,
   RAFile,
   Sale,
   SalesFormData,
   SearchResourceName,
   SearchResult,
-  SignUpData,
 } from "../../types";
 import type { ConfigurationContextValue } from "../../root/ConfigurationContext";
 import { ATTACHMENTS_BUCKET, getSafeContentType } from "../commons/attachments";
 import { config } from "../../root/config";
-import { getIsInitialized } from "./authProvider";
 import { searchDealCategories } from "./searchDealCategories";
 import { getSupabaseClient } from "./supabase";
 
@@ -59,6 +59,20 @@ const processContactAvatar = async <T extends { data: any }>(
   }
 
   return params;
+};
+
+const callGoogleContacts = async <T>(
+  action: "connect" | "sync" | "disconnect",
+): Promise<T> => {
+  const { data, error } = await getSupabaseClient().functions.invoke<T>(
+    "google_contacts",
+    { method: "POST", body: { action } },
+  );
+  if (error || !data) {
+    const details = await error?.context?.json?.().catch(() => null);
+    throw new Error(details?.message ?? "Google Contacts did not answer");
+  }
+  return data;
 };
 
 const getDataProviderWithCustomMethods = () => {
@@ -104,32 +118,6 @@ const getDataProviderWithCustomMethods = () => {
       return baseDataProvider.getOne(resource, params);
     },
 
-    async signUp({ email, password, first_name, last_name }: SignUpData) {
-      const response = await getSupabaseClient().auth.signUp({
-        email,
-        password,
-        options: {
-          data: {
-            first_name,
-            last_name,
-          },
-        },
-      });
-
-      if (!response.data?.user || response.error) {
-        console.error("signUp.error", response.error);
-        throw new Error(response?.error?.message || "Failed to create account");
-      }
-
-      // Update the is initialized cache
-      (getIsInitialized as any)._is_initialized_cache = true;
-
-      return {
-        id: response.data.user.id,
-        email,
-        password,
-      };
-    },
     async salesCreate(body: SalesFormData) {
       const { data, error } = await getSupabaseClient().functions.invoke<{
         data: Sale;
@@ -246,9 +234,6 @@ const getDataProviderWithCustomMethods = () => {
         ),
       );
     },
-    async isInitialized() {
-      return getIsInitialized();
-    },
     async globalSearch(
       query: string,
       resources: readonly SearchResourceName[],
@@ -266,13 +251,10 @@ const getDataProviderWithCustomMethods = () => {
       return data ?? [];
     },
     async mergeContacts(sourceId: Identifier, targetId: Identifier) {
-      const { data, error } = await getSupabaseClient().functions.invoke(
-        "merge_contacts",
-        {
-          method: "POST",
-          body: { loserId: sourceId, winnerId: targetId },
-        },
-      );
+      const { data, error } = await getSupabaseClient().rpc("merge_contacts", {
+        loser_id: sourceId,
+        winner_id: targetId,
+      });
 
       if (error) {
         console.error("merge_contacts.error", error);
@@ -280,6 +262,26 @@ const getDataProviderWithCustomMethods = () => {
       }
 
       return data;
+    },
+    async getGoogleAccount(): Promise<GoogleAccount | null> {
+      const { data, error } = await getSupabaseClient()
+        .from("google_accounts")
+        .select("*")
+        .order("id")
+        .limit(1)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      return data;
+    },
+    /** Returns the address of Google's consent page. */
+    async connectGoogle(): Promise<string> {
+      return (await callGoogleContacts<{ url: string }>("connect")).url;
+    },
+    async syncGoogle(): Promise<GoogleSyncResult> {
+      return callGoogleContacts<GoogleSyncResult>("sync");
+    },
+    async disconnectGoogle(): Promise<void> {
+      await callGoogleContacts("disconnect");
     },
     async getConfiguration(): Promise<ConfigurationContextValue> {
       const { data } = await baseDataProvider.getOne("configuration", {

@@ -34,6 +34,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 
+import { GoogleContactsConnection } from "../google/GoogleContactsConnection";
 import ImageEditorField from "../misc/ImageEditorField";
 import type { CrmDataProvider } from "../providers/types";
 import { config } from "../root/config";
@@ -246,7 +247,7 @@ const ProfileForm = ({
               </h2>
               <p className="text-sm text-muted-foreground">
                 {translate("crm.profile.inbound.description", {
-                  _: "You can start sending emails to your server's inbound email address, e.g. by adding it to the Cc: field. Atomic CRM will process the emails and add notes to the corresponding contacts.",
+                  _: "You can start sending emails to your server's inbound email address, e.g. by adding it to the Cc: field. Personal CRM will process the emails and add notes to the corresponding contacts.",
                   field: "Cc:",
                 })}
               </p>
@@ -257,19 +258,10 @@ const ProfileForm = ({
       )}
       <Card>
         <CardContent>
-          <div className="space-y-4 justify-between">
-            <h2 className="text-xl font-semibold text-muted-foreground">
-              {translate("crm.profile.mcp.title", {
-                _: "MCP Server",
-              })}
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              {translate("crm.profile.mcp.description", {
-                _: "Use this URL to connect your AI assistant to your CRM data via the Model Context Protocol (MCP).",
-              })}
-            </p>
-            <CopyPaste value={`${config.supabaseUrl}/functions/v1/mcp`} />
-          </div>
+          <h2 className="text-xl font-semibold text-muted-foreground mb-4">
+            Google Contacts
+          </h2>
+          <GoogleContactsConnection />
         </CardContent>
       </Card>
     </div>

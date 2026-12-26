@@ -129,7 +129,7 @@ export const buildDeal = (overrides: Partial<Deal> = {}): Deal => ({
 
 /**
  * A deal whose nullable columns are all empty, as a deal inserted with plain SQL
- * (e.g. by the MCP server) can be, although the Deal type says most are set.
+ * (e.g. by an import) can be, although the Deal type says most are set.
  */
 export const buildDealWithRequiredFieldsOnly = (
   overrides: Partial<Deal> = {},
@@ -195,7 +195,6 @@ export const StoryWrapper = ({
         i18nProvider={testI18nProvider}
         dashboard={() => <>{children}</>}
         store={store}
-        disableTelemetry
         layout={({ children }) => (
           <DataImportProvider>
             {children}

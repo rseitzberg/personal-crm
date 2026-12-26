@@ -1,8 +1,9 @@
 import { createClient } from "@supabase/supabase-js";
 import { test, expect } from "./fixtures";
 
-test("only the first user can sign up", async ({ createUser }) => {
-  await createUser({ email: "john@doe.com", password: "password" });
+test("nobody can sign up, not even on an empty CRM", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
 
   const supabase = createClient(
     process.env.VITE_SUPABASE_URL ?? "http://127.0.0.1:54341",

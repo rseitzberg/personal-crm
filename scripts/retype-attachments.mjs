@@ -138,7 +138,6 @@ const getFileName = (attachment) => {
   }
 };
 
-// eslint-disable-next-line no-console
 const log = (...args) => console.log(...args);
 
 main().catch((error) => {

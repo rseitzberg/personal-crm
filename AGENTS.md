@@ -2,7 +2,16 @@
 
 ## Project Overview
 
-Atomic CRM is a full-featured CRM built with React, shadcn-admin-kit, and Supabase. It provides contact management, task tracking, notes, email capture, and deal management with a Kanban board.
+Personal CRM is one person's private CRM, built on [Atomic CRM](https://github.com/marmelab/atomic-crm) (copied at commit `7ebab3f`, MIT) with React, shadcn-admin-kit and Supabase. It adds a read-only copy of Google Contacts and encrypted backups.
+
+### Rules that hold everywhere
+
+- Made-up data only, in code, tests, screenshots and local databases. Never real contacts.
+- Nothing writes to Google Contacts. The only scope asked for is `contacts.readonly`.
+- No look-ups or pings to outside services (Atomic CRM's Gravatar, favicon and telemetry calls were removed on purpose; do not bring them back with an upstream update).
+- Nobody can sign up. Accounts come from an invitation: `scripts/create-owner.mjs` for the owner, the Users page for others.
+- Atomic CRM's MCP server was left out on purpose: its `mutate` tool changes records without the owner's review.
+- No secrets in the repository. `supabase/functions/.env` and `.env.e2e` hold local-only, made-up values.
 
 ## Development Commands
 
@@ -30,20 +39,21 @@ make build            # Build production bundle (runs tsc + vite build)
 
 ### Database Management
 
-The database schema is defined declaratively in `supabase/schemas/` (source of truth). Migrations in `supabase/migrations/` are auto-generated and should generally not be edited directly — but sometimes manual adjustment is needed (e.g., replacing a DROP+CREATE with an ALTER TABLE RENAME for column renames). Function definitions in `02_functions.sql` must use the exact `pg_dump` format (run `npx supabase db dump --local --schema public`) to avoid phantom diffs.
+The migrations in `supabase/migrations/` are the only source of the schema (Atomic CRM's `supabase/schemas/` was dropped). Write a new migration by hand for each change; never edit one that has been released. Each needs its own 14-digit number (`node scripts/check-migrations.mjs`).
 
 ```bash
-npx supabase db diff --local -f <name>  # Generate migration from schema changes
+npx supabase migration new <name>       # Start a migration
 npx supabase migration up --local       # Apply migrations locally
-npx supabase db push                    # Push migrations to remote
 npx supabase db reset --local           # Reset local database (destructive)
+make test-db                            # Database tests (supabase/tests, pgTAP)
 ```
 
-### Registry (Shadcn Components)
+Checks that need the local Supabase and ERASE or fill its database:
 
 ```bash
-make registry-gen     # Generate registry.json (runs automatically on pre-commit)
-make registry-build   # Build Shadcn registry
+node scripts/load-demo-data.mjs         # 60 made-up contacts, on an empty database
+node scripts/test-google-copy.mjs       # The Google copy end to end, on an empty database
+bash scripts/test-restore.sh            # Backup, wipe, restore, compare
 ```
 
 ## Architecture
@@ -73,6 +83,7 @@ src/
 │   │   ├── dashboard/      # Dashboard widgets
 │   │   ├── deals/          # Deal pipeline (Kanban)
 │   │   ├── filters/        # List filters
+│   │   ├── google/         # Google Contacts connection and details
 │   │   ├── layout/         # App layout components
 │   │   ├── login/          # Authentication pages
 │   │   ├── misc/           # Shared utilities
@@ -91,14 +102,21 @@ src/
 └── App.tsx                 # Application entry point
 
 supabase/
-├── functions/              # Edge functions (user management, inbound email)
-├── migrations/             # Database migrations (auto-generated, do not edit directly)
-└── schemas/                # Declarative schema (source of truth for DB structure)
+├── functions/              # Edge functions (users, Google copy, inbound email)
+├── migrations/             # Database migrations (source of truth for DB structure)
+└── tests/                  # Database tests (pgTAP)
 ```
 
 ### Key Architecture Patterns
 
-For more details, check out the doc/src/content/docs/developers/architecture-choices.mdx document.
+#### Google Contacts copy
+
+- `supabase/functions/google_contacts/` talks to Google (connect, sync, disconnect) and hands pages of people to server-only database functions (`google_*`), which do the mapping and saving.
+- `google_contacts.person` keeps the whole Google record. `contacts` gets the fields the CRM has.
+- A field changed in Google updates the CRM, unless it was edited in the CRM since the last copy. Then the CRM's value stays and the field is listed in `google_contacts.kept_fields`.
+- A person deleted in Google is only marked (`deleted_in_google_at`), never deleted here.
+- `merge_contacts` records the old and new id in `contact_merges`; `resolve_contact_id()` follows them.
+- Google's refresh token is in Vault, readable only by the server.
 
 #### Mutable Dependencies
 
@@ -116,7 +134,6 @@ The `src/App.tsx` file renders the `<CRM>` component, which accepts props for do
 - `taskTypes`: Task type options
 - `logo`, `title`: Branding
 - `lightTheme`, `darkTheme`: Theme customization
-- `disableTelemetry`: Opt-out of anonymous usage tracking
 
 #### Runtime Configuration
 
@@ -128,13 +145,14 @@ Complex queries are handled via database views to simplify frontend code and red
 
 #### Database Triggers
 
-User data syncs between Supabase's `auth.users` table and the CRM's `sales` table via triggers (see `supabase/schemas/04_triggers.sql`).
+User data syncs between Supabase's `auth.users` table and the CRM's `sales` table via triggers.
 
 #### Edge Functions
 
 Located in `supabase/functions/`:
 - User management (creating/updating users, account disabling)
-- Inbound email webhook processing
+- Google Contacts copy
+- Inbound email webhook processing (`postmark`, not deployed)
 
 #### Data Providers
 
@@ -161,24 +179,20 @@ The project uses TypeScript path aliases configured in `tsconfig.json` and `comp
 ### Adding Custom Fields
 
 When modifying contact or company data structures:
-1. Edit the relevant schema file in `supabase/schemas/` (table in `01_tables.sql`, views in `03_views.sql`, etc.)
-2. Generate a migration: `npx supabase db diff --local -f <name>`
+1. Write a migration: `npx supabase migration new <name>`
+2. Add a database test in `supabase/tests/`
 3. Apply it: `npx supabase migration up --local`
 4. Update the CSV sample of the resource: `src/components/atomic-crm/contacts/contacts_export.csv`, `src/components/atomic-crm/dataImport/companies_sample.csv` or `src/components/atomic-crm/dataImport/deals_sample.csv`
 5. Update the matching import function: `src/components/atomic-crm/contacts/useContactImport.tsx`, `src/components/atomic-crm/dataImport/useCompanyImport.ts` or `src/components/atomic-crm/dataImport/useDealImport.ts`
 6. If using FakeRest, update data generators in `src/components/atomic-crm/providers/fakerest/dataGenerator/`
-7. Don't forget to update the related view (`contacts_summary`, `companies_summary`) in `03_views.sql`
+7. Don't forget to update the related view (`contacts_summary`, `companies_summary`)
 8. Don't forget the export functions
 9. Don't forget the contact merge logic
 10. If the new field stores files uploaded to the attachments bucket, add its column to the reference list in `supabase/functions/delete_note_attachments/index.ts`, otherwise a file it shares with a note gets deleted when that note drops it
 
-### Running with Test Data
-
-Import `test-data/contacts.csv` via the Contacts page → Import button.
-
 ### Git Hooks
 
-- Pre-commit: Automatically runs `make registry-gen` to update `registry.json`, then lints and formats the staged files (`eslint --fix`, `prettier --write`). The commit is rejected if ESLint reports errors or warnings.
+- Pre-commit: Lints and formats the staged files (`eslint --fix`, `prettier --write`). The commit is rejected if ESLint reports errors or warnings.
 
 ### Accessing Local Services During Development
 
@@ -196,4 +210,3 @@ Import `test-data/contacts.csv` via the Contacts page → Import button.
 - User deletion is not supported to avoid data loss; use account disabling instead
 - Filter operators must be supported by the `supabaseAdapter` when using FakeRest
 - `.npmrc` sets `min-release-age`, so npm refuses a version published too recently: never override it to install a fresher one
-- Optional terse output for solo work: the `concise-dev` style ships at `.claude/styles/concise-dev.md`. To enable it just for yourself, copy it into `.claude/output-styles/` (or `~/.claude/output-styles/`) and run `/output-style concise-dev`, or set `"outputStyle": "concise-dev"` in your own `.claude/settings.local.json`. It is not enabled in the committed `settings.json`.

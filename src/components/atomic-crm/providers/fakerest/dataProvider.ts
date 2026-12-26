@@ -18,14 +18,11 @@ import type {
   SalesFormData,
   SearchResourceName,
   SearchResult,
-  SignUpData,
   Tag,
   Task,
 } from "../../types";
 import type { ConfigurationContextValue } from "../../root/ConfigurationContext";
 import { getActivityLog } from "../commons/activity";
-import { getCompanyAvatar } from "../commons/getCompanyAvatar";
-import { getContactAvatar } from "../commons/getContactAvatar";
 import { mergeContacts } from "../commons/mergeContacts";
 import { getSearchResults } from "./search";
 import type { CrmDataProvider } from "../types";
@@ -45,9 +42,7 @@ const processCompanyLogo = async (params: any) => {
   let logo = params.data.logo;
   if (params.data.logo === undefined) return params;
 
-  if (typeof logo !== "object" || logo === null || !logo.src) {
-    logo = await getCompanyAvatar(params.data);
-  } else if (logo.rawFile instanceof File) {
+  if (logo?.rawFile instanceof File) {
     logo = { src: logo.src, title: logo.title };
   }
 
@@ -77,15 +72,7 @@ async function processContactAvatar(
     const { src, title } = data.avatar;
     return { ...params, data: { ...data, avatar: { src, title } } };
   }
-  if (data.avatar?.src || !data.email_jsonb || !data.email_jsonb.length) {
-    return params;
-  }
-  const avatarUrl = await getContactAvatar(data);
-
-  // Clone the data and modify the clone
-  const newData = { ...data, avatar: { src: avatarUrl || undefined } };
-
-  return { ...params, data: newData };
+  return params;
 }
 
 async function fetchAndUpdateCompanyData(
@@ -227,29 +214,6 @@ export const createDataProvider = ({
         ),
       );
     },
-    signUp: async ({
-      email,
-      password,
-      first_name,
-      last_name,
-    }: SignUpData): Promise<{
-      id: string;
-      email: string;
-      password: string;
-    }> => {
-      const user = await baseDataProvider.create("sales", {
-        data: {
-          email,
-          first_name,
-          last_name,
-        },
-      });
-
-      return {
-        ...user.data,
-        password,
-      };
-    },
     salesCreate: async ({ ...data }: SalesFormData): Promise<Sale> => {
       const response = await dataProvider.create("sales", {
         data: {
@@ -278,17 +242,6 @@ export const createDataProvider = ({
         previousData,
       });
       return { ...sale, user_id: sale.id.toString() };
-    },
-    isInitialized: async (): Promise<boolean> => {
-      const sales = await dataProvider.getList<Sale>("sales", {
-        filter: {},
-        pagination: { page: 1, perPage: 1 },
-        sort: { field: "id", order: "ASC" },
-      });
-      if (sales.data.length === 0) {
-        return false;
-      }
-      return true;
     },
     updatePassword: async (id: Identifier): Promise<true> => {
       const currentUser = await getIdentity();
@@ -328,6 +281,15 @@ export const createDataProvider = ({
     mergeContacts: async (sourceId: Identifier, targetId: Identifier) => {
       return mergeContacts(sourceId, targetId, baseDataProvider);
     },
+    // The demo has made-up Google records and no connection to Google.
+    getGoogleAccount: async () => null,
+    connectGoogle: async () => {
+      throw new Error("The demo cannot connect to Google");
+    },
+    syncGoogle: async () => {
+      throw new Error("The demo cannot connect to Google");
+    },
+    disconnectGoogle: async () => {},
     getConfiguration: async (): Promise<ConfigurationContextValue> => {
       const { data } = await baseDataProvider.getOne("configuration", {
         id: 1,

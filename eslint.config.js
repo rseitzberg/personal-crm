@@ -45,7 +45,7 @@ export default tseslint.config(
     },
   },
   {
-    // Node scripts and Claude Code hooks. TypeScript files rely on the
+    // Node scripts. TypeScript files rely on the
     // compiler for undefined identifiers; plain JS needs no-undef back on.
     files: ["**/*.mjs"],
     languageOptions: {
@@ -54,6 +54,11 @@ export default tseslint.config(
     rules: {
       "no-undef": "error",
     },
+  },
+  {
+    // Command-line scripts report by printing.
+    files: ["scripts/**/*.mjs"],
+    rules: { "no-console": "off" },
   },
   {
     files: [

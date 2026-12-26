@@ -4,6 +4,8 @@ import type {
   ContactNote,
   Deal,
   DealNote,
+  GoogleContact,
+  GoogleContactGroup,
   Sale,
   Tag,
   Task,
@@ -19,5 +21,7 @@ export interface Db {
   sales: Sale[];
   tags: Tag[];
   tasks: Task[];
+  google_contacts?: GoogleContact[];
+  google_contact_groups?: GoogleContactGroup[];
   configuration: Array<{ id: number; config: ConfigurationContextValue }>;
 }

@@ -1,0 +1,71 @@
+name: Check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DO_NOT_TRACK: 1
+
+jobs:
+  code:
+    name: Lint, types and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run prettier
+      - run: npm run typecheck
+      - run: npx playwright install --with-deps chromium-headless-shell
+      # The app, the edge functions and the scripts
+      - run: npm run test:unit:app -- --run
+
+  database:
+    name: Database, Google copy and restore
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: node scripts/check-migrations.mjs
+      # The CLI version comes from package-lock.json
+      - run: npx supabase start -x studio,realtime,logflare,vector,imgproxy,supavisor
+      - run: npx supabase test db
+      - name: Google copy, against a made-up Google
+        run: node scripts/test-google-copy.mjs
+      - name: Backup, wipe, restore, compare (made-up data only)
+        run: bash scripts/test-restore.sh
+
+  browser:
+    name: Browser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium-headless-shell
+      - run: npm install -g wait-on@9 serve@14
+      - run: make test-e2e-ci

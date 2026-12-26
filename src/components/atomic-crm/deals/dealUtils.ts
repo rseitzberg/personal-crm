@@ -52,7 +52,7 @@ const isoDateStringRegex = /^\d{4}-\d{2}-\d{2}$/;
 export const isISODateString = (value: unknown): value is string =>
   typeof value === "string" && isoDateStringRegex.test(value);
 
-// Keep in sync with the deals_expected_closing_date_range check in supabase/schemas/01_tables.sql
+// Keep in sync with the deals_expected_closing_date_range check in supabase/migrations
 const MIN_CLOSING_DATE = "1900-01-01";
 const MAX_CLOSING_DATE = "2900-12-31";
 

@@ -27,6 +27,7 @@ import { ContactEditSheet } from "./ContactEditSheet";
 import { ContactStatusSelector } from "./ContactInputs";
 import { ContactPersonalInfo } from "./ContactPersonalInfo";
 import { ContactBackgroundInfo } from "./ContactBackgroundInfo";
+import { GoogleDetails } from "../google/GoogleDetails";
 import { ContactTasksList } from "./ContactTasksList";
 import type { Contact } from "../types";
 import { Avatar } from "./Avatar";
@@ -250,6 +251,7 @@ const ContactShowContentMobile = () => {
                   <ContactBackgroundInfo />
                 </div>
               </div>
+              <GoogleDetails />
               <div>
                 <h3 className="text-lg font-semibold">
                   {translate("resources.tags.name", { smart_count: 2 })}

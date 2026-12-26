@@ -43,6 +43,7 @@ import {
 } from "@/components/ui/tooltip";
 
 import { MobileContent } from "../layout/MobileContent";
+import { GoogleContactsConnection } from "../google/GoogleContactsConnection";
 import MobileHeader from "../layout/MobileHeader";
 import { ChangelogPage } from "../misc/ChangelogPage";
 import ImageEditorField from "../misc/ImageEditorField";
@@ -113,7 +114,7 @@ export const SettingsPageMobile = () => {
             <ProfileSection />
             <PreferencesSection />
             <InboundEmailSection />
-            <McpServerSection />
+            <GoogleContactsSection />
             <AboutSection />
           </div>
 
@@ -560,25 +561,14 @@ const InboundEmailSection = () => {
   );
 };
 
-const McpServerSection = () => {
-  const translate = useTranslate();
-
-  return (
-    <div>
-      <SectionLabel>
-        {translate("crm.profile.mcp.title", { _: "MCP Server" })}
-      </SectionLabel>
-      <p className="text-sm text-muted-foreground mb-2 px-1">
-        {translate("crm.profile.mcp.description", {
-          _: "Use this URL to connect your AI assistant to your CRM data via the Model Context Protocol (MCP).",
-        })}
-      </p>
-      <SettingsGroup>
-        <CopyPasteRow value={`${config.supabaseUrl}/functions/v1/mcp`} />
-      </SettingsGroup>
+const GoogleContactsSection = () => (
+  <div>
+    <SectionLabel>Google Contacts</SectionLabel>
+    <div className="px-1">
+      <GoogleContactsConnection />
     </div>
-  );
-};
+  </div>
+);
 
 const AboutSection = () => {
   const translate = useTranslate();

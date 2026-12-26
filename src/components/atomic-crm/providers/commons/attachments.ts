@@ -5,7 +5,7 @@ export const ATTACHMENTS_BUCKET = config.attachmentsBucket || "attachments";
 // The bucket is public and serves each file with the content type it was
 // uploaded with, so only types a browser cannot run are allowed (no SVG, HTML,
 // XML or JavaScript). Keep in sync with the bucket's allowed_mime_types
-// (supabase/schemas/07_storage.sql).
+// (supabase/migrations).
 export const ALLOWED_MIME_TYPES = [
   "image/png",
   "image/jpeg",

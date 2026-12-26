@@ -12,7 +12,6 @@ import { NotFound } from "@/components/admin/not-found";
 import { Ready } from "@/components/admin/ready";
 import { ThemeProvider } from "@/components/admin/theme-provider";
 import { AuthCallback } from "@/components/admin/authentication";
-import { useEffect } from "react";
 
 const defaultStore = localStorageStore();
 
@@ -31,28 +30,12 @@ const AdminContext = (props: CoreAdminContextProps) => (
 /**
  * UI component for the Admin application.
  *
- * Wraps CoreAdminUI with theme provider and handles telemetry reporting.
+ * Wraps CoreAdminUI with theme provider.
  * Provides the main layout, login page, ready page, and authentication callback.
  *
  * @internal
  */
 const AdminUI = (props: CoreAdminUIProps) => {
-  const { disableTelemetry = false, ...rest } = props;
-
-  useEffect(() => {
-    if (
-      disableTelemetry ||
-      process.env.NODE_ENV !== "production" ||
-      typeof window === "undefined" ||
-      typeof window.location === "undefined" ||
-      typeof Image === "undefined"
-    ) {
-      return;
-    }
-    const img = new Image();
-    img.src = `https://shadcn-admin-kit-telemetry.marmelab.com/shadcn-admin-kit-telemetry?domain=${window.location.hostname}`;
-  }, [disableTelemetry]);
-
   return (
     <ThemeProvider>
       <CoreAdminUI
@@ -60,8 +43,8 @@ const AdminUI = (props: CoreAdminUIProps) => {
         loginPage={LoginPage}
         ready={Ready}
         authCallbackPage={AuthCallback}
-        disableTelemetry // Disable telemetry in CoreAdminUI to avoid double logging
-        {...rest}
+        {...props}
+        disableTelemetry
       />
     </ThemeProvider>
   );
@@ -109,7 +92,6 @@ export const Admin = (props: CoreAdminProps) => {
     children,
     dashboard,
     dataProvider,
-    disableTelemetry,
     error,
     i18nProvider = defaultI18nProvider,
     layout = Layout,
@@ -138,7 +120,6 @@ export const Admin = (props: CoreAdminProps) => {
         authenticationError={authenticationError}
         catchAll={catchAll}
         dashboard={dashboard}
-        disableTelemetry={disableTelemetry}
         error={error}
         layout={layout}
         loading={loading}

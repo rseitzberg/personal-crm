@@ -21,9 +21,8 @@ const getBaseAuthProvider = () =>
     },
   });
 
-// To speed up checks, we cache the initialization state
-// and the current sale in the local storage. They are cleared on logout.
-const IS_INITIALIZED_CACHE_KEY = "RaStore.auth.is_initialized";
+// To speed up checks, we cache the current sale in the local storage. It is
+// cleared on logout.
 const CURRENT_SALE_CACHE_KEY = "RaStore.auth.current_sale";
 
 function getLocalStorage(): Storage | null {
@@ -31,25 +30,6 @@ function getLocalStorage(): Storage | null {
     return window.localStorage;
   }
   return null;
-}
-
-export async function getIsInitialized() {
-  const storage = getLocalStorage();
-  const cachedValue = storage?.getItem(IS_INITIALIZED_CACHE_KEY);
-  if (cachedValue != null) {
-    return cachedValue === "true";
-  }
-
-  const { data } = await getSupabaseClient()
-    .from("init_state")
-    .select("is_initialized");
-  const isInitialized = data?.at(0)?.is_initialized > 0;
-
-  if (isInitialized) {
-    storage?.setItem(IS_INITIALIZED_CACHE_KEY, "true");
-  }
-
-  return isInitialized;
 }
 
 const getSale = async () => {
@@ -84,7 +64,6 @@ const getSale = async () => {
 
 function clearCache() {
   const storage = getLocalStorage();
-  storage?.removeItem(IS_INITIALIZED_CACHE_KEY);
   storage?.removeItem(CURRENT_SALE_CACHE_KEY);
 }
 
@@ -106,7 +85,7 @@ export const getAuthProvider = (): AuthProvider => {
     },
     logout: async () => {
       clearCache();
-      // Preserve independent MCP OAuth and other browser sessions.
+      // Sign out of this device only.
       const { error } = await getSupabaseClient().auth.signOut({
         scope: "local",
       });
@@ -115,6 +94,14 @@ export const getAuthProvider = (): AuthProvider => {
       }
     },
     checkAuth: async (params) => {
+      // Already on the sign-in page. Failing here would log out and come back
+      // to the same page, over and over.
+      if (
+        window.location.pathname === "/login" ||
+        window.location.hash.startsWith("#/login")
+      ) {
+        return;
+      }
       // Users are on the set-password page, nothing to do
       if (
         window.location.pathname === "/set-password" ||
@@ -129,30 +116,9 @@ export const getAuthProvider = (): AuthProvider => {
       ) {
         return;
       }
-      // Users are on the sign-up page, nothing to do
-      if (
-        window.location.pathname === "/sign-up" ||
-        window.location.hash.includes("#/sign-up")
-      ) {
-        return;
-      }
-
-      const isInitialized = await getIsInitialized();
-
-      if (!isInitialized) {
-        await getSupabaseClient().auth.signOut({ scope: "local" });
-        throw {
-          redirectTo: "/sign-up",
-          message: false,
-        };
-      }
-
       return baseAuthProvider.checkAuth(params);
     },
     canAccess: async (params) => {
-      const isInitialized = await getIsInitialized();
-      if (!isInitialized) return false;
-
       // Get the current user
       const sale = await getSale();
       if (sale == null) return false;
@@ -160,19 +126,6 @@ export const getAuthProvider = (): AuthProvider => {
       // Compute access rights from the sale role
       const role = sale.administrator ? "admin" : "user";
       return canAccess(role, params);
-    },
-    getAuthorizationDetails(authorizationId: string) {
-      return getSupabaseClient().auth.oauth.getAuthorizationDetails(
-        authorizationId,
-      );
-    },
-    approveAuthorization(authorizationId: string) {
-      return getSupabaseClient().auth.oauth.approveAuthorization(
-        authorizationId,
-      );
-    },
-    denyAuthorization(authorizationId: string) {
-      return getSupabaseClient().auth.oauth.denyAuthorization(authorizationId);
     },
   };
 };

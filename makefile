@@ -19,13 +19,6 @@ install: package.json ## install dependencies
 install-playwright-browsers: install ## install the playwright browsers matching the repo's pinned version
 	npx playwright install chromium chromium-headless-shell
 
-install-claude-plugins:
-	claude plugin marketplace update claude-plugins-official
-	claude plugin install typescript-lsp@claude-plugins-official
-
-install-lsp:
-	npm install -g typescript-language-server
-
 start-supabase: ## start supabase locally
 	npx supabase start
 
@@ -66,7 +59,6 @@ start-supabase-e2e: ## start a separate supabase instance for e2e (fresh DB ever
 	mkdir -p .supabase-e2e/supabase
 	cp supabase/config.e2e.toml .supabase-e2e/supabase/config.toml
 	cp -r supabase/migrations .supabase-e2e/supabase/migrations
-	cp -r supabase/schemas .supabase-e2e/supabase/schemas
 	cp -r supabase/functions .supabase-e2e/supabase/functions
 	# Edge functions reject JWTs whose issuer differs from SB_JWT_ISSUER. functions/.env sets it
 	# for the dev instance (port 54321), but e2e JWTs are issued by the e2e API (port 54341, see
@@ -100,25 +92,15 @@ config-e2e: ## point the built app (dist/config.js) to the e2e supabase instance
 build-demo: ## build the app in demo mode
 	npm run build:demo
 
-prod-start: build supabase-deploy
-	open http://127.0.0.1:3000 && npx serve -l tcp://127.0.0.1:3000 dist
-
-prod-deploy: build supabase-deploy
-	npm run ghpages:deploy
-
-supabase-remote-init:
-	npm run supabase:remote:init
-
-supabase-deploy:
-	npx supabase db push
-	npx supabase functions deploy
-
 test-unit: test-app test-functions 
 
 test: test-unit
 
 test-app:
 	npm run test:unit:app
+
+test-db: ## run the database tests against the local supabase
+	npx supabase test db
 
 test-functions:
 	npm run test:unit:functions
@@ -137,51 +119,9 @@ lint:
 	npm run lint
 	npm run prettier
 
-publish:
-	npm publish
-
 typecheck:
 	npm run typecheck
-
-doc-install:
-	@(cd doc && npm install)
-
-doc: doc-dev
-
-doc-dev:
-	@(cd doc && npm run dev)
-
-doc-build:
-	@(cd doc && npm run build)
-
-doc-preview: doc-build
-	@(cd doc && npm run preview)
-
-doc-deploy:
-	@(cd doc && npx gh-pages -b gh-pages -d dist -e doc -m "Deploy docs" --remove doc)
-
-registry-build: ## build the shadcn registry
-	npm run registry:build
-
-registry-deploy: registry-build ## Deploy the shadcn registry (Automatically done by CI/CD pipeline)
-	@(cd public/r && npx gh-pages -b gh-pages -d ./ -s atomic-crm.json -e r -m "Deploy registry" --remove r)
-
-registry-gen: ## Generate the shadcn registry (ran automatically by a pre-commit hook)
-	npm run registry:gen
-	npx prettier --config ./.prettierrc.json --write "registry.json"
-
-update-changelog: ## Update the changelog with the unreleased changes (ran automatically by a pre-commit hook)
-	npm run update-changelog
-	npx prettier --config ./.prettierrc.json --write "CHANGELOG.md"
 
 storybook: ## start storybook
 	npm run storybook
 
-watch: ## live monitor of the most recent agent session (agents, hooks, diagnosis)
-	node scripts/harness-monitor.mjs --watch
-
-monitor: ## one-shot summary of the most recent agent session (pass SESSION=<id> to pick one)
-	@node scripts/harness-monitor.mjs $(if $(SESSION),--session $(SESSION),)
-
-sessions: ## list known agent sessions, newest first
-	@node scripts/harness-monitor.mjs --list

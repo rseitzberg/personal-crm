@@ -4,6 +4,7 @@ import { generateContacts } from "./contacts";
 import { generateDealNotes } from "./dealNotes";
 import { generateDeals } from "./deals";
 import { finalize } from "./finalize";
+import { generateGoogleContacts, googleContactGroups } from "./googleContacts";
 import { generateSales } from "./sales";
 import { generateTags } from "./tags";
 import { generateTasks } from "./tasks";
@@ -19,6 +20,8 @@ export default (): Db => {
   db.deals = generateDeals(db);
   db.deal_notes = generateDealNotes(db);
   db.tasks = generateTasks(db);
+  db.google_contacts = generateGoogleContacts(db);
+  db.google_contact_groups = googleContactGroups;
   db.configuration = [
     {
       id: 1,

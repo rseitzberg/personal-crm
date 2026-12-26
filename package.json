@@ -1,10 +1,9 @@
 {
-  "name": "atomic-crm",
+  "name": "personal-crm",
   "version": "0.1.0",
   "type": "module",
   "scripts": {
     "test:unit:app": "vitest --config vitest.config.ts",
-    "test:unit:claude": "vitest --config vitest.config.ts --project claude",
     "test:unit:functions": "vitest --config vitest.config.ts --project functions",
     "dev": "vite --force",
     "dev:demo": "vite --config vite.demo.config --force",
@@ -17,19 +16,15 @@
     "lint": "eslint **/*.{mjs,ts,tsx} --max-warnings 0",
     "prettier:apply": "prettier --config ./.prettierrc.json --write --list-different \"**/*.{mjs,js,json,ts,tsx,css,md,html}\"",
     "prettier": "prettier --config ./.prettierrc.json --check \"**/*.{mjs,js,json,ts,tsx,css,md,html}\"",
-    "registry:build": "npx shadcn build",
-    "registry:gen": "node ./scripts/generate-registry.mjs",
-    "ghpages:deploy": "node ./scripts/ghpages-deploy.mjs",
-    "supabase:remote:init": "node ./scripts/supabase-remote-init.mjs",
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build",
-    "prepare": "husky",
-    "update-changelog": "gh api 'repos/{owner}/{repo}/releases' --paginate -q '.[] | \"## \\(.tag_name) - \\(.published_at[:10])\\n\\n\\(.body)\\n\"' > CHANGELOG.md"
+    "prepare": "husky"
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",
     "@fontsource-variable/inter": "^5.2.8",
     "@hello-pangea/dnd": "^18.0.1",
+    "@marmelab/query-string": "^7.1.4",
     "@nivo/bar": "^0.99.0",
     "@streamparser/json-whatwg": "^0.0.22",
     "@supabase/supabase-js": "^2.90.1",
@@ -56,7 +51,6 @@
     "next-themes": "^0.4.6",
     "papaparse": "^5.7.1",
     "qs": "^6.16.1",
-    "@marmelab/query-string": "^7.1.4",
     "ra-core": "^5.15.6",
     "ra-data-fakerest": "^5.15.6",
     "ra-i18n-polyglot": "^5.15.6",
@@ -82,7 +76,6 @@
   "devDependencies": {
     "@eslint/js": "^9.22.0",
     "@inquirer/prompts": "^8.2.0",
-    "@playwright/mcp": "^0.0.76",
     "@playwright/test": "^1.60.0",
     "@storybook/react-vite": "~10.6.3",
     "@types/dompurify": "^3.0.5",

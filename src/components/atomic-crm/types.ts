@@ -9,13 +9,6 @@ import type {
   DEAL_NOTE_CREATED,
 } from "./consts";
 
-export type SignUpData = {
-  email: string;
-  password: string;
-  first_name: string;
-  last_name: string;
-};
-
 export type SalesFormData = {
   avatar?: string;
   email: string;
@@ -245,3 +238,31 @@ export type SearchResult = {
   /** The searched fields, to show and highlight where the query matched. */
   content: string | null;
 };
+
+export type GoogleAccount = {
+  status: "connected" | "needs_reconnect" | "disconnected";
+  last_synced_at: string | null;
+  last_error: string | null;
+} & Pick<RaRecord, "id">;
+
+export type GoogleSyncResult = {
+  created: number;
+  updated: number;
+  unchanged: number;
+  deleted_in_google: number;
+};
+
+/** The copy of a Google Contacts record. */
+export type GoogleContact = {
+  contact_id: Identifier | null;
+  resource_name: string;
+  person: Record<string, unknown>;
+  kept_fields: string[];
+  deleted_in_google_at: string | null;
+} & Pick<RaRecord, "id">;
+
+export type GoogleContactGroup = {
+  resource_name: string;
+  name: string;
+  group_type: string;
+} & Pick<RaRecord, "id">;
