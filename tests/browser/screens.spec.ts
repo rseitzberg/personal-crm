@@ -129,7 +129,7 @@ test('segments: one that updates itself and one filled by hand', async ({ page }
 test('home shows what bots saved: undo, send back, and a stopped bot', async ({ page }) => {
   const news = page.locator('.news'), item = news.locator('.change', { hasText: 'Call Priya' });
   await expect(news.getByRole('alert')).toContainText('Inbox helper was stopped. It sent exactly the same change 3 times'); await expect(news).toContainText('3 new');
-  await news.getByRole('link', { name: 'See the last one' }).click(); await expect(page.locator('.change')).toContainText('repeats itself'); await page.getByRole('button', { name: 'Reject' }).click();
+  await news.getByRole('link', { name: 'See the last one' }).click(); await expect(page).toHaveURL(/#\/review\/./); await expect(news).toHaveCount(0); await expect(page.locator('.change')).toContainText('repeats itself'); await page.getByRole('button', { name: 'Reject' }).click();
   await go(page, '/'); await item.getByRole('button', { name: 'Send back' }).click(); await page.getByLabel('What should be different?').fill('Call her after lunch'); await page.getByRole('dialog').getByRole('button', { name: 'Send back' }).click();
   await toast(page, 'Scout reads it the next time'); await expect(item).toHaveCount(0);
   await news.locator('.change').first().getByRole('button', { name: 'Undo' }).click(); await expect(news).toContainText('1 new');
