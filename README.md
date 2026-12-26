@@ -49,6 +49,7 @@ npm run test:stack    # who gets in, the second step and the bot address, on `np
 |---|---|
 | `supabase/migrations` | Tables, the engine that makes every change, and the only functions the outside can call |
 | `supabase/functions/crm` | The address bots talk to (MCP and plain JSON) |
-| `web/src` | The app. `web/src/demo` runs the same migrations inside the browser |
+| `web/src` | The app. `web/src/demo` is a small stand-in for the database, for the made-up version |
+| `scripts/build-site.mjs`, `wrangler.jsonc` | The hosted site; steps in [docs/HOSTING.md](docs/HOSTING.md) |
 | `docs/SPEC.md` | What the owner asked for, as written |
 | `docs/PLAN.md` | What we decided, what is done, what is next |

@@ -1,6 +1,8 @@
 node_modules/
 dist/
 dist-demo/
+dist-site/
+.wrangler/
 .env
 .env.*
 !.env.example

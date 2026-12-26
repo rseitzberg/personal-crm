@@ -12,6 +12,7 @@
     "demo": "VITE_DEMO=1 vite web",
     "build": "tsc -p web && vite build web --outDir ../dist --emptyOutDir",
     "build:demo": "VITE_DEMO=1 vite build web --outDir ../dist-demo --emptyOutDir",
+    "build:site": "node scripts/build-site.mjs",
     "typecheck": "tsc -p web",
     "test": "vitest run",
     "test:browser": "playwright test",
@@ -32,6 +33,7 @@
     "supabase": "^2.122.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
   }
 }

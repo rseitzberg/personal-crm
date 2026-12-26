@@ -4,6 +4,7 @@ import { chromium } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
+import { lockdown } from '../tests/lockdown.mjs';
 
 const env = JSON.parse(execFileSync('npx', ['supabase', 'status', '-o', 'json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).match(/\{[\s\S]*\}/)[0]);
 const { API_URL: url, ANON_KEY: anon, SERVICE_ROLE_KEY: service, DB_URL } = env;
@@ -81,7 +82,7 @@ await step('signing in on screen: password, scan, code, sign out, code again', a
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   try {
     for (let i = 0; i < 50 && !(await fetch('http://localhost:4180').catch(() => null)); i++) await new Promise((r) => setTimeout(r, 200));
-    const page = await browser.newPage(); page.setDefaultTimeout(15_000); await page.goto('http://localhost:4180');
+    const page = await browser.newPage(); page.setDefaultTimeout(15_000); await page.addInitScript(lockdown); await page.goto('http://localhost:4180');
     const login = async () => { await page.getByLabel('Email').fill(screen.email); await page.getByLabel('Password').fill(password); await page.getByRole('button', { name: 'Sign in' }).click(); };
     const code = async (at) => { await page.getByLabel('Code from your authenticator app').fill(totp(secret, at)); await page.getByRole('button', { name: 'Continue' }).click(); await page.getByRole('navigation', { name: 'Main' }).waitFor(); };
     await login(); const secret = await page.locator('code').textContent(); await page.locator('img').waitFor(); await code();

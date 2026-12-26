@@ -1,0 +1,9 @@
+// The CRM's site on Cloudflare Workers: files only, no code and no secrets. docs/HOSTING.md has the steps.
+{
+  "name": "crm", // must match the project name in the Cloudflare dashboard
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./dist-site", "not_found_handling": "none" },
+  // reachable only on the custom domain, which is added in the dashboard
+  "workers_dev": false,
+  "preview_urls": false
+}
