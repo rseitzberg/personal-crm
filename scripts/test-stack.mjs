@@ -72,6 +72,11 @@ await step('a bot saves, asks, and cannot decide; the owner approves and undoes'
   assert.ok(!(await gone()));
   assert.equal((await rpc('decide', { id: del.review_id, approve: true, note: null, ops: null }, token)).status, 200); assert.ok(await gone());
   assert.equal((await rpc('undo', { id: del.review_id }, token)).status, 200); assert.ok(!(await gone()));
+  // a change sent three times stops the bot, and what the owner sends back reaches it
+  await rpc('manage', { action: 'send_back', args: { id: plan.review_id, text: 'Wrong number' } }, token); assert.equal((await tool('crm_feedback', {}))[0].suggestion, 'Wrong number');
+  const again = { reason: 'x', ops: [{ op: 'log', text: 'Left a message', on: [{ object: 'contact', id: plan.person_id }] }] };
+  for (const s of ['approved', 'approved', 'pending']) assert.equal((await tool('crm_submit', again)).status, s);
+  assert.equal((await http(`${fn}/v1/submit`, { ...as(bot.key), body: again })).status, 403);
   await rpc('manage', { action: 'revoke_bot', args: { id: bot.id } }, token);
   refused(await http(`${fn}/v1/dashboard`, as(bot.key)), 'a bot that was turned off');
 });

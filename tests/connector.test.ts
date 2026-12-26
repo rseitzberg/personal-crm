@@ -75,3 +75,13 @@ test('a bot imports CSV, objects or lists, checks first, and builds segments', a
   expect((await call('crm_segment_preview', { object: 'contact', filter: { and: [{ segment: 'fair' }, { field: 'first_name', value: 'Bo' }] } })).value.total).toBe(1);
   expect((await call('crm_import', { reason: 'x', csv: 'Shoe\n9\n' })).error).toBe(true);
 });
+
+test('a bot reads what was sent back, and is told when it is stopped', async () => {
+  const add = { reason: 'x', ops: [{ op: 'create', object: 'company', values: { name: 'Lane' } }] }, a = (await call('crm_submit', add)).value;
+  await crm.manage('send_back', { id: a.review_id, text: 'It is Lane Ltd' });
+  expect((await call('crm_schema')).value.suggestions_waiting).toBe(1); expect((await call('crm_feedback')).value).toMatchObject([{ suggestion: 'It is Lane Ltd' }]);
+  await call('crm_submit', { reason: 'As you said', answers: a.review_id, ops: [{ op: 'update', object: 'company', id: a.results[0].id, values: { name: 'Lane Ltd' } }] });
+  expect((await call('crm_feedback')).value).toEqual([]);
+  await call('crm_submit', add); expect((await call('crm_submit', add)).value).toMatchObject({ status: 'pending', waits_for: ['loop'] });
+  expect((await http('/v1/submit', add)).status).toBe(403); expect((await call('crm_submit', add)).value).toMatch(/^paused:/);
+});

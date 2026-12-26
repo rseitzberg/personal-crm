@@ -9,6 +9,7 @@ Updated 2026-12-26. The full plan with later phases lives in the owner's plan do
 - AI first: bots fill in contacts, companies, fields, pipelines, tasks and links. The owner calls, takes notes and reads the activity feed, and can edit everything by hand.
 - HubSpot's core functions in our own design. Some GoHighLevel features later.
 - Everyday bot changes save at once, with a log and undo, single new people and companies included. Deleting, merging, sending, changing Google Contacts and big batches of new contacts wait for the owner.
+- The guard's limits (3 repeats, 4 near-identical, 10 edits of one record, 20 refusals) are our choice; the owner gave none.
 - The database can be shared with the owner's other apps. Everything here lives in the schemas `crm` and `crm_api`, owned by the role `crm_migrator`, which can reach nothing else. `scripts/apply.sh` applies our migrations and keeps its own list.
 - It must work on the owner's iPhone in Lockdown Mode, which turns off many browser features. No web push then: reminders need another route.
 - Its address is a subdomain of the owner's own, on Cloudflare Workers like Quorumplane's app. Steps: [HOSTING.md](HOSTING.md). It can show the made-up version before the database is chosen.
@@ -23,15 +24,14 @@ Updated 2026-12-26. The full plan with later phases lives in the owner's plan do
 
 ## Done
 
-Spec sections 2 to 5, and the bot connection from section 1: records, custom fields, links with a primary, permanent timeline, tables with filters and saved views, record pages, tasks, deals board, dashboard with reports, import from CSV with column matching and a check before saving, segments (fixed and self-updating), review with edit, approve, reject and undo, settings, sign-in with a second step.
+Spec sections 2 to 5, and the bot connection from section 1: records, custom fields, links with a primary, permanent timeline, tables with filters and saved views, record pages, tasks, deals board, dashboard with reports, import from CSV with column matching and a check before saving, segments (fixed and self-updating), review with edit, approve, reject and undo, settings, sign-in with a second step, news on Home about everything bots saved (look, undo, send back), and a guard that stops a bot stuck in a loop.
 
 ## Next
 
-1. Everything bots added, on the Today screen: open it, look, undo, or send a suggested change back that the bot can read. And a guard that stops a bot stuck in a loop (repeats, near-identical records, error text as data) and says why. Asked for by the owner on 2026-12-26.
-2. Hosting, backups and restore, then a read-only Google Contacts copy, then sync both ways. **Needs the owner:** which hosting, any cost, and a Google Cloud project once there is an address.
-3. Email and calendar: templates, sequences, tracking, booking pages.
-4. Workflows with triggers, delays and branches; webhooks.
-5. More people: invitations, roles, teams.
+1. Hosting, backups and restore, then a read-only Google Contacts copy, then sync both ways. **Needs the owner:** which hosting, any cost, and a Google Cloud project once there is an address.
+2. Email and calendar: templates, sequences, tracking, booking pages.
+3. Workflows with triggers, delays and branches; webhooks.
+4. More people: invitations, roles, teams.
 
 No real contacts go in before hosting has passed its lock test and a restore test.
 

@@ -747,13 +747,13 @@ create function crm.preview_of(p_change uuid) returns jsonb language sql stable 
 
 create function crm.summary(c crm.changes) returns jsonb language sql stable set search_path = '' as $$
   select jsonb_strip_nulls(jsonb_build_object('review_id', c.id, 'status', case c.status when 'applied' then 'approved' else c.status end,
-    'waits_for', case when c.status in ('pending', 'preview') then to_jsonb(c.waits_for) end, 'reason', c.note, 'edited', nullif(c.edited, false),
+    'held_because', c.guard, 'suggestion', case when c.feedback_done_at is null then c.feedback end, 'waits_for', case when c.status in ('pending', 'preview') then to_jsonb(c.waits_for) end, 'reason', c.note, 'edited', nullif(c.edited, false),
     'results', c.result, 'at', c.created_at)) $$;
 
 create function crm.submit(p_kind text, p_actor text, p_bot uuid, ops jsonb, meta jsonb default '{}') returns crm.changes
 language plpgsql set search_path = '' as $$
 declare c crm.changes; cid uuid := gen_random_uuid(); res jsonb; prev jsonb; waits text[] := '{}'; op jsonb; cls text; dry boolean := coalesce((meta ->> 'dry_run')::boolean, false); pol jsonb := crm.setting('approval');
-  made int; recent int; touched int; lim int := (crm.setting('bulk_limit') #>> '{}')::int; sref text := meta ->> 'source_ref';
+  made int; recent int; touched int; held text; halt boolean := false; lim int := (crm.setting('bulk_limit') #>> '{}')::int; sref text := meta ->> 'source_ref';
 begin
   if ops is null or jsonb_typeof(ops) <> 'array' or jsonb_array_length(ops) = 0 then raise exception 'bad_ops: send a list of operations'; end if;
   if jsonb_array_length(ops) > 2000 then raise exception 'too_many: at most 2000 operations in one change'; end if;
@@ -787,6 +787,10 @@ begin
         where h.bot_id = p_bot and h.status = 'applied' and h.created_at > now() - interval '1 hour' and h.decided_at is null
           and r.before is null and r.tbl in ('contacts', 'companies', 'deals');
       if (made > 0 and made + recent > lim) or touched > lim * 5 then waits := waits || 'big_batch'::text; end if;
+      if not dry then
+        select g.why, g.stop into held, halt from crm.guard(p_bot, cid, ops) g;
+        if held is not null then waits := waits || case when halt then 'loop' else 'looks_wrong' end; end if;
+      end if;
     end if;
     if waits <> '{}' or dry then raise exception using errcode = 'CRM01', message = 'dry run'; end if;
   exception when sqlstate 'CRM01' then
@@ -798,9 +802,14 @@ begin
     c.status := 'preview'; c.waits_for := waits; c.result := res; c.ops := '[]'; c.created_at := now();
     return c;
   end if;
-  insert into crm.changes (id, actor_kind, actor, bot_id, asked_by, reason, source_ref, ops, status, waits_for, preview, result)
+  insert into crm.changes (id, actor_kind, actor, bot_id, asked_by, reason, source_ref, ops, status, waits_for, preview, result, guard)
   values (cid, p_kind, p_actor, p_bot, left(meta ->> 'asked_by', 100), left(meta ->> 'reason', 2000), sref, ops,
-    case when waits = '{}' then 'applied' else 'pending' end, waits, case when waits <> '{}' then prev end, res) returning * into c;
+    case when waits = '{}' then 'applied' else 'pending' end, waits, case when waits <> '{}' then prev end, res, held) returning * into c;
+  if halt then perform crm.stop_bot(p_bot, held); end if;
+  if meta ->> 'answers' is not null and p_bot is not null then
+    perform crm.answer_feedback(p_bot, meta ->> 'answers', null);
+    update crm.changes set answers = (meta ->> 'answers')::uuid where id = c.id returning * into c;
+  end if;
   return c;
 end $$;
 

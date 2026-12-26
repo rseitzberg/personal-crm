@@ -404,8 +404,11 @@ export function createEngine(ownerId: string) {
     const dry = !!meta.dry_run, r = run(ops, !waits.size && !dry), totals = r.results.filter((x) => x.rows_processed != null).map(({ import_id: _, segment_id: _s, ...x }) => x);
     if (dry) { who = { kind: 'owner', name: 'You' }; return { status: 'preview', results: r.results }; }
     if (bot) { const n = r.rows.filter((x) => !x.before && ['contacts', 'companies', 'deals'].includes(x.tbl)).length; if (n > settings.bulk_limit) { if (!waits.size) takeBack(r.rows); waits.add('big_batch'); } }
+    // the simplest of the database's checks on bots, enough to show what happens
+    const same3 = bot && changes.filter((c) => c.bot_id === bot.id && c.seq > (bot.guard_from ?? 0) && same(c.ops, ops)).length >= 2, guard = same3 ? 'It sent exactly the same change 3 times within an hour.' : null;
+    if (same3) { if (!waits.size) takeBack(r.rows); waits.add('loop'); Object.assign(db.bots.get(bot!.id)!, { paused_at: now(), paused_why: guard }); }
     const c = { id: uuid(), seq: ++seq, by: who.name, by_kind: who.kind, asked_by: meta.asked_by ?? null, reason: meta.reason ?? null, source_ref: meta.source_ref ?? null, status: waits.size ? 'pending' : 'applied', waits_for: [...waits], note: null, edited: false, undoes: null,
-      created_at: now(), decided_at: null, ops: copy(ops), touched: r.rows, results: !waits.size ? r.results : totals.length ? totals : null };
+      created_at: now(), decided_at: null, ops: copy(ops), bot_id: bot?.id ?? null, guard, seen_at: null, feedback: null, feedback_done_at: null, answers: meta.answers ?? null, touched: r.rows, results: !waits.size ? r.results : totals.length ? totals : null };
     changes.push(c); who = { kind: 'owner', name: 'You' };
     return summary(c);
   }
@@ -543,6 +546,15 @@ export function createEngine(ownerId: string) {
     }))),
     changes: (p) => changes.filter((c) => (!p.status || c.status === p.status || (p.status === 'open' && ['pending', 'failed'].includes(c.status))) && (!p.by_kind || c.by_kind === p.by_kind)).reverse().slice(0, p.limit ?? 30).map(({ touched: _, ops: _o, results: _r, ...c }) => c),
     change: (p) => { const { touched, ...c } = change(p.id), i = c.ops[0]?.op === 'import'; return { ...c, ...(i && { import: { name: c.ops[0].name, ...c.results?.[0] }, ops: [{ ...c.ops[0], rows: undefined }] }), rows: shown(touched).slice(0, i ? 200 : undefined) }; },
+    news: (p) => {
+      const n = changes.filter((c) => c.by_kind === 'bot' && c.status === 'applied' && !c.decided_at && !c.seen_at).reverse();
+      const told = (c: Json) => [...new Map((c.touched as Touched[]).filter((r) => objOf(r.tbl) || (r.tbl === 'activities' && !r.before && AUTHORED.includes(r.after?.kind))).map((r) => {
+        const on = all('activity_links').find((l) => l.activity_id === r.id), o = objOf(r.tbl) ?? on?.object, id = objOf(r.tbl) ? r.id : on?.object_id;
+        return [r.id, { object: o, id, title: title(o, id), did: r.tbl === 'activities' ? r.after!.kind : r.before ? 'changed' : 'added', text: r.after?.body ?? undefined }];
+      })).values()];
+      return { total: n.length, items: n.slice(0, p.limit ?? 20).map(({ touched: t, ops: o, results, ...c }) => ({ ...c, ...(o[0]?.op === 'import' && { import: results[0] }), titles: [], count: told({ touched: t }).length, told: told({ touched: t }).slice(0, 6) })),
+        stopped: live('bots').filter((b) => b.paused_at && !b.revoked_at).map((b) => ({ id: b.id, name: b.name, why: b.paused_why, at: b.paused_at, change: changes.findLast((c) => c.bot_id === b.id && c.status === 'pending' && c.guard)?.id })) };
+    },
     bots: () => all('bots').map(({ key: _, ...b }) => b),
     views: () => all('views').sort((a, b) => (a.name < b.name ? -1 : 1)),
     settings: () => settings,
@@ -551,6 +563,9 @@ export function createEngine(ownerId: string) {
     save_view: (p) => { live(TBL[p.object]).forEach((r) => passes(p.object, r, p.definition?.filter)); const old = all('views').find((v) => v.object === p.object && v.name === p.name), v = { id: old?.id ?? uuid(), object: p.object, name: p.name, definition: p.definition, pinned: !!p.pinned }; db.views.set(v.id, v); return { id: v.id }; },
     delete_view: (p) => { db.views.delete(p.id); return { ok: true }; },
     add_bot: (p) => { if (all('bots').some((b) => b.name.toLowerCase() === p.name.toLowerCase())) fail('taken: there is already a bot with that name'); const b = { id: uuid(), name: p.name, key: `crm_${uuid()}${uuid()}`.replaceAll('-', ''), can_write: p.can_write ?? true, created_at: now(), last_used_at: null as string | null, revoked_at: null, lookups_today: 0 }; db.bots.set(b.id, b); return { id: b.id, key: b.key }; },
+    seen: (p) => { for (const c of changes) if (c.by_kind === 'bot' && c.status === 'applied' && !c.seen_at && (c.id === p.id || c.seq <= p.up_to)) c.seen_at = now(); return { ok: true }; },
+    send_back: (p) => { if (!p.text?.trim()) fail('bad_value: say what should change'); const c = change(p.id); if (!c.bot_id) fail('not_found: that change did not come from a bot'); Object.assign(c, { feedback: p.text.trim(), feedback_done_at: null, seen_at: now() }); return { ok: true }; },
+    resume_bot: (p) => { Object.assign(get('bots', p.id), { paused_at: null, paused_why: null, guard_from: seq }); return { ok: true }; },
     revoke_bot: (p) => { get('bots', p.id).revoked_at = now(); return { ok: true }; },
     set: (p) => {
       if (p.key === 'timezone') try { new Intl.DateTimeFormat('en', { timeZone: p.value }); } catch { fail('bad_value: unknown time zone'); }
@@ -571,7 +586,7 @@ export function createEngine(ownerId: string) {
     },
     /** A change sent with a bot's key. */
     bot(key: string, ops: Op[], meta: Json) {
-      const b = all('bots').find((x) => x.key === key && !x.revoked_at) ?? fail('bad_key'); b.last_used_at = now(); b.lookups_today++; return submit(ops, meta, b);
+      const b = all('bots').find((x) => x.key === key && !x.revoked_at) ?? fail('bad_key'); if (b.paused_at) fail(`paused: ${b.paused_why}`); b.last_used_at = now(); b.lookups_today++; return submit(ops, meta, b);
     },
   };
 }

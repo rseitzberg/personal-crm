@@ -78,10 +78,10 @@ function Bots() {
       <section><h2>What bots may do without asking</h2>
         {CLASSES.map(([k, n]) => <label key={k} className="check"><input type="checkbox" checked={schema.approval[k] === 'auto'} onChange={(e) => void attempt(manage('set', { key: 'approval', value: { ...schema.approval, [k]: e.target.checked ? 'auto' : 'ask' } }), 'Saved')} /> {n}</label>)}
         <p><label>Ask me when a bot adds more than <input className="tiny" type="number" min={0} max={1000} key={schema.bulk_limit} defaultValue={schema.bulk_limit} onBlur={(e) => Number(e.target.value) !== schema.bulk_limit && void attempt(manage('set', { key: 'bulk_limit', value: Number(e.target.value) }), 'Saved')} /> records in an hour</label></p>
-        <p>Deleting and merging always wait for you.</p></section>
+        <p>Deleting and merging always wait for you. A bot that repeats itself or keeps failing is stopped, and Home says why.</p></section>
       <section><h2>Bots with a key</h2>
-        <ul className="order">{data?.map((b) => <li key={b.id}><span>{b.name} <small>{b.revoked_at ? `turned off ${day(b.revoked_at)}` : `${b.can_write ? 'reads and writes' : 'only reads'}, ${b.last_used_at ? `last used ${when(b.last_used_at)}` : 'never used'}, ${b.lookups_today} requests today`}</small></span>
-          {!b.revoked_at && <button onClick={() => void attempt(manage('revoke_bot', { id: b.id }), `${b.name} can no longer get in`)}>Turn off</button>}</li>)}</ul>
+        <ul className="order">{data?.map((b) => <li key={b.id}><span>{b.name} <small>{b.revoked_at ? `turned off ${day(b.revoked_at)}` : b.paused_at ? `stopped ${when(b.paused_at)}. ${b.paused_why}` : `${b.can_write ? 'reads and writes' : 'only reads'}, ${b.last_used_at ? `last used ${when(b.last_used_at)}` : 'never used'}, ${b.lookups_today} requests today`}</small></span>
+          {b.paused_at && !b.revoked_at && <button onClick={() => void attempt(manage('resume_bot', { id: b.id }), `${b.name} can go on`)}>Let it go on</button>}{!b.revoked_at && <button onClick={() => void attempt(manage('revoke_bot', { id: b.id }), `${b.name} can no longer get in`)}>Turn off</button>}</li>)}</ul>
         {data && !data.length && <Empty>No bots yet.</Empty>}
         <form className="tools" onSubmit={async (e) => { e.preventDefault(); const r = await attempt(manage('add_bot', { name: name.trim(), can_write: !readOnly })); if (r) { setKey({ name, key: r.key }); setName(''); setCopied(false); } }}>
           <input aria-label="Name of the bot" placeholder="Name of the bot" required value={name} onChange={(e) => setName(e.target.value)} /><label className="check"><input type="checkbox" checked={readOnly} onChange={(e) => setRO(e.target.checked)} /> Only read</label><button>Make a key</button></form></section>

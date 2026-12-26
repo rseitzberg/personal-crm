@@ -318,6 +318,8 @@ create function crm.r_duplicates(p jsonb) returns jsonb language sql stable set 
 create function crm.change_json(c crm.changes, full_ boolean) returns jsonb language sql stable set search_path = '' as $$
   select jsonb_build_object('id', c.id, 'seq', c.seq, 'by', c.actor, 'by_kind', c.actor_kind, 'asked_by', c.asked_by, 'reason', c.reason, 'status', c.status,
     'waits_for', c.waits_for, 'note', c.note, 'edited', c.edited, 'undoes', c.undoes, 'source_ref', c.source_ref, 'created_at', c.created_at, 'decided_at', c.decided_at,
+    'guard', c.guard, 'seen_at', c.seen_at, 'feedback', c.feedback, 'feedback_done_at', c.feedback_done_at, 'feedback_reply', c.feedback_reply, 'answers', c.answers,
+    'answered_by', case when c.feedback is not null then (select x.id from crm.changes x where x.answers = c.id order by x.seq desc limit 1) end,
     'steps', jsonb_array_length(c.ops), 'ops', case when full_ then case when c.ops @> '[{"op":"import"}]' then jsonb_build_array((c.ops -> 0) - 'rows') else c.ops end end,
     'import', case when c.ops @> '[{"op":"import"}]' then jsonb_build_object('name', c.ops -> 0 -> 'name') || coalesce(c.result -> 0, '{}') end,
     'rows', case when full_ then coalesce(c.preview, crm.preview_of(c.id)) end,
@@ -384,8 +386,9 @@ begin
   case action
     when 'changes' then return crm.r_changes(args);
     when 'change' then return (select crm.change_json(c, true) from crm.changes c where id = (args ->> 'id')::uuid);
-    when 'bots' then return (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'can_write', can_write, 'created_at', created_at, 'last_used_at', last_used_at, 'revoked_at', revoked_at,
+    when 'bots' then return (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'can_write', can_write, 'created_at', created_at, 'last_used_at', last_used_at, 'revoked_at', revoked_at, 'paused_at', paused_at, 'paused_why', paused_why,
         'lookups_today', (select count(*) from crm.bot_log l where l.bot_id = b.id and l.at > now() - interval '1 day')) order by created_at), '[]') from crm.bots b);
+    when 'news' then return crm.r_news(args);
     when 'views' then return (select coalesce(jsonb_agg(to_jsonb(v) order by v.name), '[]') from crm.views v);
     when 'settings' then return (select jsonb_object_agg(key, value) from crm.settings);
     else return crm.read(action, args);
@@ -421,6 +424,12 @@ begin
     insert into crm.bots (name, token_hash, can_write) values (args ->> 'name', encode(sha256(convert_to(tok, 'utf8')), 'hex'), coalesce((args ->> 'can_write')::boolean, true)) returning id into v;
     return jsonb_build_object('id', v, 'key', tok);
   when 'revoke_bot' then update crm.bots set revoked_at = now() where id = (args ->> 'id')::uuid and revoked_at is null; return '{"ok":true}';
+  -- the owner has seen what bots saved: one change, or everything up to a point
+  when 'seen' then
+    update crm.changes set seen_at = now() where seen_at is null and actor_kind = 'bot' and status = 'applied' and (id::text = args ->> 'id' or seq <= (args ->> 'up_to')::bigint);
+    return '{"ok":true}';
+  when 'send_back' then perform crm.send_back((args ->> 'id')::uuid, args ->> 'text'); return '{"ok":true}';
+  when 'resume_bot' then update crm.bots set paused_at = null, paused_why = null, guard_from = now() where id = (args ->> 'id')::uuid; return '{"ok":true}';
   when 'set' then
     k := args ->> 'key'; j := args -> 'value';
     case k
@@ -441,20 +450,46 @@ end $$;
 -- The bots' only door. The key is the whole identity: 244 random bits, stored as a hash.
 -- There is no action here to approve, undo, make keys or change settings.
 create function crm_api.bot(key text, action text, args jsonb default '{}') returns jsonb language plpgsql security definer set search_path = '' set statement_timeout = '30s' as $$
-declare b crm.bots; c crm.changes; r jsonb;
+declare b crm.bots; c crm.changes; r jsonb; e text; n int; lid bigint;
 begin
   select * into b from crm.bots where token_hash = encode(sha256(convert_to(coalesce(key, ''), 'utf8')), 'hex') and revoked_at is null;
   if b.id is null then raise exception 'bad_key' using errcode = '28000'; end if;
   update crm.bots set last_used_at = now() where id = b.id and (last_used_at is null or last_used_at < now() - interval '1 minute');
-  insert into crm.bot_log (bot_id, action, detail) values (b.id, action, jsonb_strip_nulls(jsonb_build_object('object', args -> 'object', 'id', args -> 'id', 'metric', args -> 'metric')));
+  insert into crm.bot_log (bot_id, action, detail) values (b.id, action, jsonb_strip_nulls(jsonb_build_object('object', args -> 'object', 'id', args -> 'id', 'metric', args -> 'metric'))) returning id into lid;
+  -- a refusal is an answer, not a failed request: that way it is remembered, and a bot that keeps running into one is stopped
+  begin
+    r := crm.bot_action(b, action, args);
+  exception when raise_exception then e := sqlerrm;
+    when others then e := 'internal: something went wrong'; raise warning 'crm bot %: % %', action, sqlstate, sqlerrm;
+  end;
+  if e is not null then
+    update crm.bot_log set error = left(e, 300) where id = lid;
+    select count(*) into n from crm.bot_log l where l.bot_id = b.id and l.error is not null and l.error not like 'paused:%' and l.at > greatest(b.guard_from, now() - interval '10 minutes');
+    if n >= 20 then perform crm.stop_bot(b.id, format('%s of its requests failed within ten minutes. The last answer was "%s".', n, left(e, 160))); end if;
+    return jsonb_build_object('error', e);
+  end if;
+  if jsonb_typeof(r) = 'object' and action in ('submit', 'status', 'schema', 'dashboard') then
+    select count(*) into n from crm.changes x where x.bot_id = b.id and x.feedback is not null and x.feedback_done_at is null;
+    if n > 0 then r := r || jsonb_build_object('suggestions_waiting', n); end if;
+  end if;
+  return r;
+end $$;
+
+create function crm.bot_action(b crm.bots, action text, args jsonb) returns jsonb language plpgsql set search_path = '' as $$
+declare c crm.changes;
+begin
   case action
   when 'submit' then
     if not b.can_write then raise exception 'read_only: this key can only read'; end if;
+    if b.paused_at is not null then raise exception 'paused: the owner''s CRM stopped you and is waiting for the owner. % Do not retry; tell the owner.', b.paused_why; end if;
     return crm.summary(crm.submit('bot', b.name, b.id, args -> 'ops', args - 'ops'));
   when 'status' then
     select * into c from crm.changes where bot_id = b.id and (id::text = args ->> 'review_id' or source_ref = args ->> 'source_ref');
     if c.id is null then raise exception 'not_found: you have no change with that id'; end if;
     return crm.summary(c);
+  when 'feedback' then
+    if args ->> 'review_id' is not null then perform crm.answer_feedback(b.id, args ->> 'review_id', args ->> 'reply'); end if;
+    return crm.r_feedback(b.id);
   when 'withdraw' then
     update crm.changes set status = 'withdrawn', decided_at = now() where bot_id = b.id and id::text = args ->> 'review_id' and status = 'pending' returning * into c;
     if c.id is null then raise exception 'not_found: you have no waiting change with that id'; end if;

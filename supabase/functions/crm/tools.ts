@@ -52,10 +52,12 @@ function callIds(r: any) {
 
 export const TOOLS: Tool[] = [
   { name: 'crm_schema', description: 'Fields of every object (built-in and custom), dropdown options, pipelines and stages, time zone, and what saves at once or waits. Read this before writing.', inputSchema: schema({}), run: () => ['schema', {}] },
-  { name: 'crm_submit', description: `Change the CRM. Everyday changes save at once and can be undone by the owner. Deleting, merging and big batches wait for the owner; the answer then has status "pending". ${OPS}`,
+  { name: 'crm_submit', description: `Change the CRM. Everyday changes save at once and can be undone by the owner. Deleting, merging and big batches wait for the owner; the answer then has status "pending". Sending the same or nearly the same thing over and over stops you until the owner lets you go on, so never retry blindly after an error. ${OPS}`,
     inputSchema: schema({ ops: { type: 'array', items: { type: 'object' } }, reason: str('Why, in one or two plain sentences. The owner reads this.'), asked_by: str('Who you are working for'),
-      source_ref: str('Your own reference. Sending the same one again returns the first result instead of doing it twice.') }, ['ops', 'reason']), run: (a) => ['submit', a] },
+      source_ref: str('Your own reference. Sending the same one again returns the first result instead of doing it twice.'), answers: str('The review_id of your earlier change, when this one acts on what the owner sent back') }, ['ops', 'reason']), run: (a) => ['submit', a] },
   { name: 'crm_review_status', description: 'What happened to a change you sent: pending, approved, rejected, withdrawn, failed or undone.', inputSchema: schema({ review_id: str(id), source_ref: str('or your source_ref') }), run: (a) => ['status', a], shape: callIds },
+  { name: 'crm_feedback', description: 'What the owner sent back about your earlier changes. Ask when an answer says suggestions_waiting. Then either send the correction with crm_submit and "answers": review_id, or call this again with review_id and a short reply.',
+    inputSchema: schema({ review_id: str('The change you are answering'), reply: str('Your answer, if nothing needs changing') }), run: (a) => ['feedback', a] },
   { name: 'crm_withdraw', description: 'Take back your own change while it still waits.', inputSchema: schema({ review_id: str(id) }, ['review_id']), run: (a) => ['withdraw', a] },
   { name: 'crm_search', description: 'Find records of any kind by words, email or phone.', inputSchema: schema({ q: str('What to look for') }, ['q']), run: (a) => ['search', a] },
   { name: 'crm_list', description: `List records. ${FILTER}`, inputSchema: schema({ object: object(), filter: { type: 'object' }, q: str('Words to look for'), sort: { type: 'array', items: { type: 'object' }, description: '[{"field":key,"dir":"asc"|"desc"}]' },

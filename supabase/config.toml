@@ -1,4 +1,4 @@
-# Local development. A hosted project needs the same: the crm_api schema exposed, sign-ups off, TOTP on.
+# Local development only. What a hosted project needs, and what not to touch on a shared one: docs/HOSTING.md.
 project_id = "personal-crm"
 
 [api]

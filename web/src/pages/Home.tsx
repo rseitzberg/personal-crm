@@ -1,6 +1,7 @@
 import type { Json } from '../api';
 import { day, money, useRead } from '../lib';
 import { Empty, Problem } from '../ui';
+import { News } from './News';
 import { TaskRow } from './Tasks';
 import { Entry } from './Timeline';
 
@@ -13,6 +14,7 @@ export function Home() {
     <>
       <h1>{new Date(`${d.date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</h1>
       {d.waiting > 0 && <p className="notice"><a href="#/review">{d.waiting === 1 ? '1 change from a bot is' : `${d.waiting} changes from bots are`} waiting for you</a></p>}
+      <News />
       <div className="home">
         <section>
           <h2>Due today{d.overdue > 0 && <small className="late"> {d.overdue} overdue</small>}</h2>

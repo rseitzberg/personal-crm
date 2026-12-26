@@ -34,7 +34,7 @@ export async function freshCrm() {
   const decide = (id: string, ok: boolean, ops: object[] | null = null) =>
     as('authenticated', me, 'select crm_api.decide($1, $2, null, $3) r', [id, ok, ops && JSON.stringify(ops)]);
   const manage = (action: string, args: object = {}) => as('authenticated', me, 'select crm_api.manage($1, $2) r', [action, args]);
-  const bot = (key: string, action: string, args: object = {}) => as('anon', {}, 'select crm_api.bot($1, $2, $3) r', [key, action, args]);
+  const bot = async (key: string, action: string, args: object = {}) => { const r = await as('anon', {}, 'select crm_api.bot($1, $2, $3) r', [key, action, args]); if (r?.error) throw new Error(r.error); return r; };
   /** Creates one record and returns its id. */
   const make = async (object: string, values: object) => (await write([{ op: 'create', object, values }])).results[0].id as string;
   const rec = async (object: string, id: string) => (await read('record', { object, id })).record;
