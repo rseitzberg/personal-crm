@@ -1,2 +1,54 @@
-# personal-crm
-Personal CRM that syncs with Google Contacts
+# Personal CRM
+
+Contacts, companies, deals and tasks in one place, where AI bots do the data entry and you make the calls. For one person, for now. Our own code, free for anyone to use ([Unlicense](LICENSE)).
+
+**Not hosted yet, and made-up contacts only.** See [the plan](docs/PLAN.md) for what comes next.
+
+## Try it
+
+```sh
+npm ci
+npm run demo        # the whole app in your browser with made-up data; a reload starts over
+```
+
+## Run it with a real database
+
+You need Docker.
+
+```sh
+npx supabase start  # prints API_URL and ANON_KEY
+echo 'VITE_SUPABASE_URL=http://127.0.0.1:54321
+VITE_SUPABASE_KEY=<ANON_KEY>' > web/.env.local
+npm run dev
+```
+
+Sign-ups are off. To make yourself the owner: add a user in Supabase (Authentication, Add user), then run this in the SQL editor with that user's id:
+
+```sql
+insert into crm.owners (user_id, name) values ('<user id>', '<your name>');
+```
+
+The first sign-in asks you to set up an authenticator app. Without that second step the database refuses everything.
+
+## Connect a bot
+
+Settings, Bots, Make a key. The bot sends it as `Authorization: Bearer <key>` to `<API_URL>/functions/v1/crm/mcp`. Details: [docs/API.md](docs/API.md).
+
+## Check it
+
+```sh
+npm run typecheck
+npm test              # database engine and bot connection, no Docker needed
+npm run test:browser  # every screen, on desktop and phone sizes
+npm run test:stack    # who gets in, the second step and the bot address, on `npx supabase start`
+```
+
+## Where things are
+
+| Path | What |
+|---|---|
+| `supabase/migrations` | Tables, the engine that makes every change, and the only functions the outside can call |
+| `supabase/functions/crm` | The address bots talk to (MCP and plain JSON) |
+| `web/src` | The app. `web/src/demo` runs the same migrations inside the browser |
+| `docs/SPEC.md` | What the owner asked for, as written |
+| `docs/PLAN.md` | What we decided, what is done, what is next |

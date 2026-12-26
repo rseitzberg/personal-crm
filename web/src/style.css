@@ -30,7 +30,7 @@ main { flex: 1; overflow-y: auto; padding: 20px 24px 60px }
 .picked { display: flex; align-items: center; justify-content: space-between; border: 1px solid var(--line); border-radius: 6px; padding-left: 12px; min-height: 38px }
 
 .page { display: flex; align-items: center; gap: 8px; margin-bottom: 14px } .page h1 { flex: 1 } .tools, .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 } .tools input[type='search'] { flex: 0 1 280px }
-.tabs { display: flex; gap: 4px; overflow-x: auto; padding: 3px } .tabs > * { flex: none; border-color: transparent; background: none; color: var(--ink) } .tabs [aria-pressed='true'], .tabs [aria-current] { background: var(--tint); border-color: var(--line); font-weight: 600 }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px } .tabs > * { flex: none; border-color: transparent; background: none; color: var(--ink) } .tabs [aria-pressed='true'], .tabs [aria-current] { background: var(--tint); border-color: var(--line); font-weight: 600 }
 .pages { color: var(--soft); padding: 12px 0 } .crumb { margin-bottom: 8px }
 .home { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 40px; margin-top: 20px } .home h2 { border-bottom: 1px solid var(--line); padding-bottom: 6px; margin-bottom: 8px }
 .bars { width: 100%; border-spacing: 0 5px } .bars th { font-weight: 400; text-align: left; width: 36% } .bars td { padding-left: 10px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums } .bars td:nth-child(2) { width: 34%; text-align: left } .bars i { display: block; height: 14px; min-width: 2px; background: var(--main); border-radius: 2px }
@@ -57,6 +57,7 @@ main { flex: 1; overflow-y: auto; padding: 20px 24px 60px }
   input, select, textarea { font-size: 16px }
   .shell, .shell.small { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto } .body { order: -1; min-height: 0 }
   .shell > nav { flex-direction: row; padding: 4px max(4px, env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) 4px; justify-content: space-between; overflow: visible } .shell > nav a { flex: 1; flex-direction: column; gap: 1px; padding: 6px 0 } .shell > nav a span, .small nav a span { display: block; font-size: 10.5px; letter-spacing: -.01em } .fold, .pins { display: none !important } .shell > nav .count { position: absolute; top: 0; left: 55%; margin: 0; right: auto }
+  .tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none }
   .top { padding: 8px 16px; flex-wrap: wrap; gap: 4px } .search { max-width: none } .demo { margin: 0; font-size: 12px } main { padding: 16px 16px 90px }
   .home, .record { grid-template-columns: minmax(0, 1fr); gap: 24px } .right { grid-template-columns: minmax(0, 1fr) } .mid { order: 3 } .tools input[type='search'] { flex: 1 1 100% } .task .button span { display: none } .stage { flex-basis: 78vw } .toasts { bottom: 76px } .diff > div { grid-template-columns: 1fr; gap: 0 } .grid .fix.name { max-width: 42vw } .grid .fix { left: 40px } .grid .sel { left: 0; width: 40px; min-width: 40px; padding-right: 6px }
 }

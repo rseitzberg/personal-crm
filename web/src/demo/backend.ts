@@ -1,6 +1,7 @@
 // The real database engine, running in this browser tab on made-up data. A reload starts over.
 import { PGlite } from '@electric-sql/pglite';
 import type { Backend, Json } from '../api';
+import startFiles from 'virtual:pglite-start-files';
 import { fromBot, records, structure } from './data';
 import stub from './stub.sql?raw';
 
@@ -41,4 +42,8 @@ export async function demoBackend(): Promise<Backend> {
   return { demo: true, session: async () => ({ state: 'in' }), rpc };
 }
 
-const openDatabase = () => PGlite.create();
+async function openDatabase() {
+  const packed = Uint8Array.from(atob(startFiles), (c) => c.charCodeAt(0));
+  const fsBundle = await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).blob();
+  return PGlite.create({ fsBundle });
+}
