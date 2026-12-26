@@ -130,6 +130,10 @@ begin
   if w.id is null then raise exception 'not_found: no workflow "%"', coalesce(p, ''); end if;
   case what
   when 'update_workflow' then
+    -- what the owner is asked to start must be what they see
+    if crm.actor_kind() <> 'owner' and exists (select 1 from crm.changes c, jsonb_array_elements(c.ops) o where c.status in ('pending', 'failed') and c.id::text <> coalesce(current_setting('crm.change_id', true), '') and o ->> 'op' = 'start_workflow'
+        and lower(btrim(o ->> 'id')) in (w.id::text, lower(w.name))) then
+      raise exception 'locked: the owner is deciding whether to start "%". Withdraw that change first', w.name; end if;
     if w.state = 'active' and op ?| array['trigger', 'steps', 'again'] then raise exception 'locked: pause "%" before you change what it does', w.name; end if;
     update crm.workflows set name = coalesce(btrim(op ->> 'name'), name), trigger = coalesce(op -> 'trigger', trigger), steps = coalesce(op -> 'steps', steps), again = coalesce((op ->> 'again')::boolean, again)
       where id = w.id returning * into w;

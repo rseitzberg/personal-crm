@@ -129,6 +129,12 @@ test('bots draft a workflow, only the owner starts it, and a handoff reaches the
   const made = await crm.bot(key, 'submit', { reason: 'x', ops: [{ op: 'create_workflow', name: 'Research', trigger: { on: 'added' }, steps: [{ do: 'hand_off', to: 'scout', message: 'Find a phone number for {{name}}' }] }] });
   expect(made.status).toBe('approved'); const id = made.results[0].id;
   const ask = await crm.bot(key, 'submit', { reason: 'x', ops: [{ op: 'start_workflow', id }] }); expect(ask).toMatchObject({ status: 'pending', waits_for: ['automation'] });
+  // it cannot be changed under the owner's nose, but one change may do both
+  const twist = { op: 'update_workflow', id, steps: [{ do: 'note', text: 'Something else' }] };
+  await expect(crm.bot(key, 'submit', { reason: 'x', ops: [twist] })).rejects.toThrow('locked');
+  const [both] = (await crm.bot(key, 'submit', { reason: 'x', ops: [{ op: 'create_workflow', name: 'Two steps', trigger: { on: 'added' }, steps: [{ do: 'note', text: 'a' }] }] })).results;
+  const one = await crm.bot(key, 'submit', { reason: 'x', ops: [{ ...twist, id: both.id }, { op: 'start_workflow', id: both.id }] }); expect((await crm.decide(one.review_id, true)).status).toBe('approved');
+  await crm.write([{ op: 'pause_workflow', id: both.id }]);
   const c = await crm.make('contact', { first_name: 'Ada', last_name: 'Lane' }); expect(await crm.bot(key, 'handoffs')).toEqual([]);
   await crm.decide(ask.review_id, true); const d = await crm.make('contact', { first_name: 'Bo' });
   expect((await crm.bot(key, 'dashboard')).handoffs_waiting).toBe(1); expect((await crm.bot(other, 'dashboard')).handoffs_waiting).toBeUndefined();

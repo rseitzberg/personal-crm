@@ -32,7 +32,7 @@ export function createEngine(ownerId: string) {
   const db: Record<string, Map<string, Row>> = Object.fromEntries(['contacts', 'companies', 'deals', 'tasks', 'links', 'fields', 'pipelines', 'stages', 'activities', 'activity_links', 'views', 'bots', 'segments', 'segment_members', 'workflows'].map((t) => [t, new Map()]));
   const settings: Json = { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago', currency: 'USD', bulk_limit: 10, approval: { details: 'auto', notes: 'auto', tasks: 'auto', links: 'auto', structure: 'auto' }, names: {} };
   const changes: Json[] = [];
-  let log: Touched[] | null = null, who = { kind: 'owner', name: 'You' }, seq = 0, quiet = false, importing = '';
+  let log: Touched[] | null = null, who = { kind: 'owner', name: 'You' }, seq = 0, quiet = false, importing = '', deciding = '';
   const all = (t: string) => [...db[t].values()], live = (t: string) => all(t).filter((r) => !r.archived_at);
   const now = () => new Date().toISOString();
 
@@ -350,6 +350,7 @@ export function createEngine(ownerId: string) {
     if (op.op === 'create_workflow') { const w = { id: uuid(), name: named(op.name), object: op.object ?? 'contact', trigger: op.trigger ?? {}, steps: op.steps ?? [], again: !!op.again, state: 'draft', why: null, active_since: null, created_by: who.name, ...stamp() }; tryWorkflow(w); put('workflows', w); return { workflow: w.id, id: w.id, state: w.state }; }
     const key = String(ref(op.id)).toLowerCase(), w = live('workflows').find((x) => x.id === key || x.name.toLowerCase() === key) ?? fail(`not_found: no workflow "${op.id}"`); let next: Row = w, n = 0;
     if (op.op === 'update_workflow') {
+      if (who.kind !== 'owner' && changes.some((c) => c.id !== deciding && ['pending', 'failed'].includes(c.status) && c.ops.some((o: Op) => o.op === 'start_workflow' && [w.id, w.name.toLowerCase()].includes(String(o.id).trim().toLowerCase())))) fail(`locked: the owner is deciding whether to start "${w.name}". Withdraw that change first`);
       if (w.state === 'active' && (op.trigger || op.steps || 'again' in op)) fail(`locked: pause "${w.name}" before you change what it does`);
       next = { ...w, name: op.name ? named(op.name, w.id) : w.name, trigger: op.trigger ?? w.trigger, steps: op.steps ?? w.steps, again: op.again ?? w.again }; tryWorkflow(next);
     } else if (op.op === 'start_workflow') {
@@ -529,9 +530,9 @@ export function createEngine(ownerId: string) {
     const c = change(id); if (!['pending', 'failed'].includes(c.status)) fail(`already_decided: this was already ${c.status}`);
     c.decided_at = now(); c.note = note;
     if (!approve) { c.status = 'rejected'; return summary(c); }
-    who = { kind: c.by_kind, name: c.by };
+    who = { kind: c.by_kind, name: c.by }; deciding = id;
     try { const r = run(ops ?? c.ops); Object.assign(c, { status: 'applied', touched: r.rows, results: r.results, edited: !!ops && !same(ops, c.ops), ops: ops ?? c.ops }); } catch (e) { c.status = 'failed'; c.note = (e as Error).message; }
-    who = { kind: 'owner', name: 'You' }; if (c.status === 'applied') setOff(c.touched); return summary(c);
+    deciding = ''; who = { kind: 'owner', name: 'You' }; if (c.status === 'applied') setOff(c.touched); return summary(c);
   }
   function undo(id: string) {
     const c = change(id); if (c.status !== 'applied' || c.undoes) fail('cannot_undo: only a saved change can be undone');
