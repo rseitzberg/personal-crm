@@ -8,7 +8,7 @@ const dir = new URL('../supabase/migrations/', import.meta.url);
 let base: Promise<PGlite> | undefined;
 async function build() {
   const pg = new PGlite();
-  await pg.exec(readFileSync(new URL('../web/src/demo/stub.sql', import.meta.url), 'utf8'));
+  await pg.exec(readFileSync(new URL('./supabase-stub.sql', import.meta.url), 'utf8'));
   for (const f of readdirSync(dir).sort()) await pg.exec(readFileSync(new URL(f, dir), 'utf8'));
   await pg.query('insert into crm.owners (user_id, name) values ($1, $2)', [OWNER, 'Sam']);
   return pg;

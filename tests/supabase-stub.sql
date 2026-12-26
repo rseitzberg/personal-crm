@@ -1,4 +1,4 @@
--- Stands in for the parts of Supabase the CRM uses, when it runs inside a browser or a test.
+-- Stands in for the parts of Supabase the CRM uses, when the tests run it in memory.
 create role anon; create role authenticated;
 create schema auth;
 create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;

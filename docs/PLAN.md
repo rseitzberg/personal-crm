@@ -10,6 +10,8 @@ Updated 2026-12-26. The full plan with later phases lives in the owner's plan do
 - HubSpot's core functions in our own design. Some GoHighLevel features later.
 - Everyday bot changes save at once, with a log and undo. Deleting, merging, sending, changing Google Contacts and big batches of new contacts wait for the owner.
 - The database can be shared with the owner's other apps. Everything here lives in the schemas `crm` and `crm_api`.
+- It must work on the owner's iPhone in Lockdown Mode, which turns off many browser features. No web push then: reminders need another route.
+- Its address is a subdomain of the owner's own, on Cloudflare Workers like Quorumplane's app. Steps: [HOSTING.md](HOSTING.md). It can show the made-up version before the database is chosen.
 - Basic design now. The design pass comes after the owner has used it.
 
 ## Where we differ from the spec, and why
