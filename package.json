@@ -1,0 +1,39 @@
+{
+  "name": "personal-crm",
+  "private": true,
+  "version": "0.1.0",
+  "license": "Unlicense",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "vite web",
+    "demo": "VITE_DEMO=1 vite web",
+    "build": "tsc -p web && vite build web --outDir ../dist --emptyOutDir",
+    "build:demo": "VITE_DEMO=1 vite build web --outDir ../dist-demo --emptyOutDir",
+    "build:site": "node scripts/build-site.mjs",
+    "typecheck": "tsc -p web",
+    "test": "vitest run",
+    "test:browser": "playwright test",
+    "test:stack": "node scripts/test-stack.mjs"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "@playwright/test": "^1.66.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "supabase": "^2.122.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
+  }
+}

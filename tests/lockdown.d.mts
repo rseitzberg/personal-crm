@@ -1,0 +1,1 @@
+export function lockdown(): void;

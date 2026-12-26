@@ -1,0 +1,67 @@
+import { Building2, CheckSquare, Handshake, Home as HomeIcon, Inbox, PanelLeft, Search, Settings as Gear, Users } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { type Json, type Session, api, explain, manage } from './api';
+import { OBJ, type Schema, go, hrefOf, useDebounced, useRead, useRoute, useStored } from './lib';
+import { Deals } from './pages/Deals';
+import { Home } from './pages/Home';
+import { RecordPage } from './pages/Record';
+import { Review } from './pages/Review';
+import { Settings } from './pages/Settings';
+import { SignIn } from './pages/SignIn';
+import { TablePage } from './pages/Table';
+import { Tasks } from './pages/Tasks';
+import { AppProvider, Problem } from './ui';
+
+export function App() {
+  const [s, set] = useState<Session | null>(null), [error, setError] = useState('');
+  const check = () => api().session().then((x) => { setError(''); set(x); }, (e) => { setError(explain(e)); set({ state: 'out' }); });
+  useEffect(() => { void check(); }, []);
+  if (!s) return <p className="center">Opening the CRM…</p>;
+  if (s.state !== 'in') return <SignIn step={s.state} error={error} done={check} />;
+  return <Shell />;
+}
+
+const NAV = [['', 'Home', HomeIcon], ['contacts', 'Contacts', Users], ['companies', 'Companies', Building2], ['deals', 'Deals', Handshake], ['tasks', 'Tasks', CheckSquare], ['review', 'Review', Inbox], ['settings', 'Settings', Gear]] as const;
+
+function Shell() {
+  const { data: schema, error } = useRead<Schema>('schema'), { data: waiting } = useRead<Json[]>('changes', { status: 'open', limit: 100 }), { data: views } = useRead<Json[]>('views');
+  const { parts, query } = useRoute(), [small, setSmall] = useStored('crm.small', false);
+  const [page = '', id] = parts, obj = OBJ[page];
+  useEffect(() => { document.querySelector('main')?.scrollTo(0, 0); }, [page, id]);
+  if (!schema) return error ? <p className="center" role="alert">{error}</p> : <p className="center">Opening the CRM…</p>;
+  const pinned = (views ?? []).filter((v) => v.pinned);
+  return (
+    <AppProvider schema={schema}>
+      <div className={small ? 'shell small' : 'shell'}>
+        <nav aria-label="Main">
+          <button className="icon fold" aria-label={small ? 'Widen the menu' : 'Narrow the menu'} onClick={() => setSmall(!small)}><PanelLeft size={20} /></button>
+          {NAV.map(([p, label, Icon]) => (
+            <a key={p} href={`#/${p}`} aria-current={page === p ? 'page' : undefined} title={label}>
+              <Icon size={20} aria-hidden /><span>{label}</span>
+              {p === 'review' && !!waiting?.length && <b className="count" aria-label={`${waiting.length} waiting`}>{waiting.length}</b>}
+            </a>))}
+          {!!pinned.length && <div className="pins"><h2>Pinned</h2>{pinned.map((v) => <a key={v.id} href={`#/${{ contact: 'contacts', company: 'companies', deal: 'deals', task: 'tasks' }[v.object as string]}?view=${v.id}`}><span>{v.name}</span></a>)}</div>}
+        </nav>
+        <div className="body">
+          <div className="top"><GlobalSearch />{api().demo && <span className="demo">Made-up data. A reload starts over.</span>}</div>
+          <main>
+            {page === '' ? <Home /> : page === 'tasks' ? <Tasks query={query} /> : page === 'review' ? <Review id={id} /> : page === 'settings' ? <Settings tab={id} />
+              : obj && id ? <RecordPage key={id} object={obj} id={id} /> : page === 'deals' && query.get('as') !== 'table' && !query.get('view') ? <Deals />
+              : obj ? <TablePage key={page + query.toString()} object={obj} query={query} views={(views ?? []).filter((v) => v.object === obj)} /> : <Problem text="There is no such page." />}
+          </main>
+        </div>
+      </div>
+    </AppProvider>
+  );
+}
+
+function GlobalSearch() {
+  const [q, set] = useState(''), dq = useDebounced(q), { data } = useRead<Json[]>(dq.trim() ? 'search' : null, { q: dq });
+  return (
+    <div className="search picker" onKeyDown={(e) => { if (e.key === 'Escape') set(''); if (e.key === 'Enter' && data?.length) { go(hrefOf(data[0].object, data[0].id)); set(''); } }}>
+      <Search size={18} aria-hidden /><input type="search" placeholder="Search everything" aria-label="Search everything" value={q} onChange={(e) => set(e.target.value)} />
+      {dq.trim() && q.trim() && data && <ul>{data.map((h) => <li key={h.id}><a href={hrefOf(h.object, h.id)} onClick={() => set('')}>{h.title}<small>{h.object}{h.detail ? `, ${h.detail}` : ''}</small></a></li>)}{!data.length && <li className="none">Nothing found</li>}</ul>}
+    </div>
+  );
+}
+export const togglePin = (v: Json) => manage('save_view', { object: v.object, name: v.name, definition: v.definition, pinned: !v.pinned });
