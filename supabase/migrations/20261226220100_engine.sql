@@ -357,36 +357,38 @@ end $$;
 
 -- Who a new record might already be. Exact matches only; the caller decides what to do.
 -- One lookup per index, so that this stays quick with thousands of records.
-create function crm.matches(object text, vals jsonb) returns table (id uuid, title text, why text) language plpgsql stable set search_path = '' as $$
+-- An import calls these thousands of times while the tables grow under it, when the planner's row counts are out of date.
+-- So: always by index, and the ids first. Otherwise one import can take minutes.
+create function crm.matches(object text, vals jsonb) returns table (id uuid, title text, why text) language plpgsql stable set search_path = '' set enable_seqscan = off as $$
 declare em text := lower(btrim(vals ->> 'email')); ph text := crm.phone_key(vals ->> 'phone'); dom text;
-  fn text := lower(btrim(vals ->> 'first_name')); ln text := lower(btrim(vals ->> 'last_name'));
+  fn text := lower(btrim(vals ->> 'first_name')); ln text := lower(btrim(vals ->> 'last_name')); found_ uuid[];
 begin
   if object = 'contact' then
+    found_ := array(
+      select x.id from crm.contacts x where x.email = em
+      union select x.id from crm.contacts x where x.more_emails @> array[em] and em is not null
+      union select x.id from crm.contacts x where crm.phone_key(x.phone) = ph and length(ph) >= 7
+      union select x.id from crm.contacts x where crm.phone_keys(x.more_phones) @> array[ph] and length(ph) >= 7
+      union select x.id from crm.contacts x where lower(x.first_name) = fn and lower(x.last_name) = ln);
     return query select c.id, crm.title_of('contact', c.id),
         case when em is not null and (c.email = em or c.more_emails @> array[em]) then 'email'
              when ph is not null and (crm.phone_key(c.phone) = ph or crm.phone_keys(c.more_phones) @> array[ph]) then 'phone'
              else 'name' end
-      from crm.contacts c where c.archived_at is null and c.id in (
-        select x.id from crm.contacts x where x.email = em
-        union select x.id from crm.contacts x where x.more_emails @> array[em] and em is not null
-        union select x.id from crm.contacts x where crm.phone_key(x.phone) = ph and length(ph) >= 7
-        union select x.id from crm.contacts x where crm.phone_keys(x.more_phones) @> array[ph] and length(ph) >= 7
-        union select x.id from crm.contacts x where lower(x.first_name) = fn and lower(x.last_name) = ln)
-      limit 20;
+      from crm.contacts c where c.archived_at is null and c.id = any (found_) limit 20;
   elsif object = 'company' then
     dom := coalesce(crm.clean_domain(vals ->> 'domain'), crm.clean_domain(vals ->> 'website'));
+    found_ := array(
+      select x.id from crm.companies x where x.domain = dom and x.archived_at is null
+      union select x.id from crm.companies x where crm.phone_key(x.phone) = ph and length(ph) >= 7
+      union select x.id from crm.companies x where lower(x.name) = lower(btrim(vals ->> 'name')));
     return query select c.id, c.name, case when dom is not null and c.domain = dom then 'domain'
              when ph is not null and crm.phone_key(c.phone) = ph then 'phone' else 'name' end
-      from crm.companies c where c.archived_at is null and c.id in (
-        select x.id from crm.companies x where x.domain = dom and x.archived_at is null
-        union select x.id from crm.companies x where crm.phone_key(x.phone) = ph and length(ph) >= 7
-        union select x.id from crm.companies x where lower(x.name) = lower(btrim(vals ->> 'name')))
-      limit 20;
+      from crm.companies c where c.archived_at is null and c.id = any (found_) limit 20;
   end if;
 end $$;
 
 -- The one record an upsert should update, or null to create. Never guesses between two.
-create function crm.find_match(object text, vals jsonb) returns uuid language plpgsql stable set search_path = '' as $$
+create function crm.find_match(object text, vals jsonb) returns uuid language plpgsql stable set search_path = '' set enable_seqscan = off as $$
 declare ids uuid[]; w text; fn text := lower(btrim(vals ->> 'first_name')); ln text := lower(btrim(vals ->> 'last_name'));
   no_domain boolean := coalesce(crm.clean_domain(vals ->> 'domain'), crm.clean_domain(vals ->> 'website')) is null;
 begin

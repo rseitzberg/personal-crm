@@ -3,7 +3,7 @@
 Address: `<API_URL>/functions/v1/crm`. Every request needs `Authorization: Bearer <bot key>`. The owner makes and turns off keys in Settings, Bots. A key can be read-only. It reaches nothing but this address.
 
 - **MCP:** `POST /mcp`. `tools/list` describes every tool. Start with `crm_schema`.
-- **Plain JSON:** `POST /v1/<action>` with a JSON body, or `GET /v1/<action>?...`. Actions: `schema`, `submit`, `status`, `withdraw`, `search`, `list`, `record`, `timeline`, `events`, `dashboard`, `report`, `board`, `duplicates`, `import`, `segments`, `segments/preview`, `feedback`.
+- **Plain JSON:** `POST /v1/<action>` with a JSON body, or `GET /v1/<action>?...`. Actions: `schema`, `submit`, `status`, `withdraw`, `search`, `list`, `record`, `timeline`, `events`, `dashboard`, `report`, `board`, `duplicates`, `import`, `segments`, `segments/preview`, `workflows`, `workflows/estimate`, `handoffs`, `feedback`.
 
 ## What saves at once and what waits
 
@@ -11,7 +11,7 @@ Address: `<API_URL>/functions/v1/crm`. Every request needs `Authorization: Beare
 |---|---|
 | Details, notes, tasks, links, new fields, stages and segments | Saved at once, logged, can be undone |
 | More than 10 new records from one bot in an hour | Waits for the owner |
-| Deleting (archiving), merging | Always waits |
+| Deleting (archiving), merging, starting a workflow | Always waits |
 
 The owner can make any of the first group wait, and can change the 10. At 0, every new record waits. An answer has `status`: `approved` (saved) or `pending` (waiting), with a `review_id` to ask about later. There is no tool to approve, on purpose.
 
@@ -65,6 +65,29 @@ A segment with a `filter` updates itself; a static one holds the records you giv
 ```
 
 List the members with the filter `{"segment": "<id or name>"}`. `segments/preview` counts what a filter matches before you save it. Static segments change with `segment_add` and `segment_remove`.
+
+## Workflows
+
+A workflow does its steps for each record its trigger lets in. Bots can write one as a draft; only the owner can start it.
+
+```json
+{ "reason": "You asked for a call to every new lead", "ops": [
+  { "op": "create_workflow", "ref": "w", "name": "Welcome a new lead", "object": "contact",
+    "trigger": { "on": "added", "filter": { "field": "lifecycle_stage", "value": "lead" } },
+    "steps": [
+      { "do": "task", "title": "Call {{first_name|them}}", "due_in_days": 1 },
+      { "do": "wait", "days": 7 },
+      { "do": "if", "filter": { "field": "last_activity_at", "op": "older_than_days", "value": 7 },
+        "then": [ { "do": "hand_off", "to": "Scout", "message": "Find out what {{company.name}} needs" } ], "else": [] } ] },
+  { "op": "start_workflow", "id": "$w" } ] }
+```
+
+- **Triggers:** `added`, `changed` (with a `field`), `matches` (a record starts to match the `filter`).
+- **Steps:** `task`, `note`, `update`, `add_to_segment`, `remove_from_segment`, `wait`, `if`, `hand_off`. The exact fields are in the description of `crm_submit`.
+- **Texts** take `{{field}}`, `{{company.field}}` and a fallback: `{{first_name|there}}`.
+- `workflows/estimate` says how many records match before anything starts.
+- What a workflow does is logged under its name and can be undone like any change. One that is set off too often, or sets off others in a circle, is paused and the owner sees why.
+- **Hand-offs:** when an answer has `handoffs_waiting`, call `handoffs` (MCP: `crm_handoffs`). When one is done, call it again with its `id` and a short `reply`.
 
 ## Listening
 
