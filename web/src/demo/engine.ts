@@ -32,7 +32,7 @@ const builtIn = () => [...`${tablesSql}\n${touchSql}`.matchAll(/^\s*\('(contact|
   .map(([, object, key, label, type, position, options, , ro]) => ({ id: uuid(), object, key, label: label.replaceAll("''", "'"), type, position: +position, options: JSON.parse(options), standard: true, read_only: ro === 'true', archived_at: null }));
 
 export function createEngine(ownerId: string) {
-  const db: Record<string, Map<string, Row>> = Object.fromEntries(['contacts', 'companies', 'deals', 'tasks', 'links', 'fields', 'pipelines', 'stages', 'activities', 'activity_links', 'views', 'bots', 'segments', 'segment_members', 'workflows', 'templates', 'emails', 'email_people', 'booking_pages', 'relations'].map((t) => [t, new Map()]));
+  const db: Record<string, Map<string, Row>> = Object.fromEntries(['contacts', 'companies', 'deals', 'tasks', 'links', 'fields', 'pipelines', 'stages', 'activities', 'activity_links', 'views', 'bots', 'segments', 'segment_members', 'workflows', 'templates', 'emails', 'email_people', 'booking_pages', 'relations', 'dates'].map((t) => [t, new Map()]));
   const settings: Json = { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago', currency: 'USD', bulk_limit: 10, approval: { details: 'auto', notes: 'auto', tasks: 'auto', links: 'auto', structure: 'auto' }, names: {} };
   const changes: Json[] = [];
   let log: Touched[] | null = null, who = { kind: 'owner', name: 'You' }, seq = 0, quiet = false, importing = '', deciding = '';
@@ -189,6 +189,7 @@ export function createEngine(ownerId: string) {
       const other = x.contact_id === lose ? x.other_id : x.contact_id;
       put('relations', other === keep || pairOf(keep, other) ? { ...x, archived_at: now() } : { ...x, contact_id: x.contact_id === lose ? keep : x.contact_id, other_id: x.other_id === lose ? keep : x.other_id });
     }
+    if (o === 'contact') for (const x of live('dates').filter((z) => z.contact_id === lose)) put('dates', dateOf(keep, x.what) ? { ...x, archived_at: now() } : { ...x, contact_id: keep });
     quiet = was; activity('merged', title(o, keep), null, { object: o, from: name, from_id: lose }, [{ object: o, id: keep }]);
   }
 
@@ -204,18 +205,34 @@ export function createEngine(ownerId: string) {
     return { relation: r.id };
   }
   const relationsOf = (id: string) => live('relations').filter((r) => [r.contact_id, r.other_id].includes(id)).map((r) => { const mine = r.contact_id === id, o = mine ? r.other_id : r.contact_id; return { id: o, title: title('contact', o), is: mine ? r.what : r.back ?? `${r.what} of` }; }).filter((x) => !db.contacts.get(x.id)?.archived_at).sort((x, y) => (x.title!.toLowerCase() < y.title!.toLowerCase() ? -1 : 1));
+  // ------------------------------------------------------------ dates that matter: 20261227050000_dates_and_pipelines.sql
+  const dateOf = (contact: string, what: string) => live('dates').find((d) => d.contact_id === contact && d.what.toLowerCase() === what.toLowerCase());
+  function dateOp(op: Op, ref: (x: any) => any): Json {
+    const contact = liveId('contact', ref(op.contact)), what = op.what?.trim(); if (!what || what.length > 60) fail('bad_value: say in "what" which date it is, such as "Wedding anniversary"');
+    const old = dateOf(contact, what), gone = op.op === 'remove_date', on = gone ? null : op.on;
+    if (gone && !old) fail(`not_found: that contact has no date called "${what}"`);
+    if (!gone && (!/^\d{4}-\d\d-\d\d$/.test(on ?? '') || new Date(`${on}T12:00:00Z`).toJSON()?.slice(0, 10) !== on)) fail('bad_value: give "on" as a date, like 2014-06-12');
+    const d = put('dates', gone ? { ...old!, archived_at: now() } : { ...(old ?? { id: uuid(), created_by: who.name, created_at: now(), archived_at: null }), contact_id: contact, what, on_date: on, yearly: op.yearly ?? true } as Row);
+    if ((old?.on_date ?? null) !== on) activity('updated', title('contact', contact), null, { changes: [{ field: 'date', label: what, from: old?.on_date ?? null, to: on }] }, [{ object: 'contact', id: contact }]);
+    return { date: d.id };
+  }
   function touch() {
     const met = ['call', 'email', 'meeting'], last = (id: string): string | null => { const ids = new Set(all('activity_links').filter((l) => l.object === 'contact' && l.object_id === id).map((l) => l.activity_id)); return all('activities').filter((a) => ids.has(a.id) && !a.retracted_at && (met.includes(a.kind) || (a.kind === 'task_completed' && met.includes(a.data.task_type)))).map((a) => a.at).sort().at(-1) ?? null; };
     const day = (b: string, y: number) => (b.slice(5) === '02-29' && new Date(y, 1, 29).getMonth() !== 1 ? `${y}-02-28` : `${y}${b.slice(4)}`), year = Number(today().slice(0, 4));
     const due = live('contacts').filter((c) => c.keep_in_touch_days).map((c) => ({ c, last_at: last(c.id) })).map((x) => ({ ...x, late: Date.now() - +new Date(x.last_at ?? x.c.created_at) - x.c.keep_in_touch_days * 864e5 })).filter((x) => x.late > 0).sort((x, y) => y.late - x.late);
-    return { birthdays: live('contacts').filter((c) => c.birthday).map((c) => { const y = day(c.birthday, year) < today() ? year + 1 : year; return { id: c.id, title: title('contact', c.id), phone: c.phone ?? null, on: day(c.birthday, y), turns: y - Number(c.birthday.slice(0, 4)) }; }).filter((x) => x.on <= today(14)).sort((x, y) => (x.on < y.on ? -1 : 1)),
+    const coming = live('dates').filter((d) => !db.contacts.get(d.contact_id)?.archived_at).map((d) => {
+      const first = Number(d.on_date.slice(0, 4)), y = d.yearly ? Math.max(year, first) : first, at = d.yearly && day(d.on_date, y) < today() ? y + 1 : y;
+      return { id: d.contact_id, title: title('contact', d.contact_id), phone: db.contacts.get(d.contact_id)?.phone ?? null, what: d.what, on: day(d.on_date, at), years: at - first };
+    }).filter((x) => x.on >= today() && x.on <= today(14)).sort((x, y) => (x.on < y.on ? -1 : 1));
+    return { dates: coming, birthdays: live('contacts').filter((c) => c.birthday).map((c) => { const y = day(c.birthday, year) < today() ? year + 1 : year; return { id: c.id, title: title('contact', c.id), phone: c.phone ?? null, on: day(c.birthday, y), turns: y - Number(c.birthday.slice(0, 4)) }; }).filter((x) => x.on <= today(14)).sort((x, y) => (x.on < y.on ? -1 : 1)),
       due_total: due.length, due: due.slice(0, 20).map(({ c, last_at }) => ({ id: c.id, title: title('contact', c.id), phone: c.phone ?? null, every: c.keep_in_touch_days, last_at })) };
   }
 
   // ------------------------------------------------------------ operations
   const options = (list: any) => { if (!Array.isArray(list) || !list.length) fail('bad_options: a dropdown needs a list of options'); return list.map((x: any) => (typeof x === 'object' ? { value: x.value, label: x.label ?? x.value } : { value: slug(x), label: x.trim() })); };
   const get = (t: string, id: any) => db[t].get(id) ?? fail('not_found: there is no such item');
-  const stageKind = (n: string) => (/^(closed )?won$/i.test(n) ? 'won' : /^(closed )?lost$/i.test(n) ? 'lost' : 'open');
+  const stageKind = (n: string, sales = true) => ((sales ? /^(closed )?won$/i : /^(done|finished|completed|won)$/i).test(n) ? 'won' : (sales ? /^(closed )?lost$/i : /^(dropped|stopped|cancell?ed|lost)$/i).test(n) ? 'lost' : 'open');
+  const itemOf = (op: Op): string | null => { const w = op.item?.trim() || null; if (w?.length > 30) fail('bad_value: "item" is one word for what is in it, such as Project, up to 30 letters'); return w; };
   const stamp = () => ({ created_at: now(), archived_at: null });
   function runOp(op: Op, ref: (x: any) => any): Json {
     const o = op.object as string, made = (id: string, created: boolean, dup: Json[] = []) => ({ object: o, id, created, ...(dup.length && { possible_duplicates: dup.map(({ r: _, ...m }) => m) }) });
@@ -228,6 +245,7 @@ export function createEngine(ownerId: string) {
       case 'merge': merge(o, liveId(o, op.keep), liveId(o, op.lose)); return { object: o, id: op.keep };
       case 'link': setLink({ object: op.a.object, id: liveId(op.a.object, ref(op.a.id)) }, { object: op.b.object, id: liveId(op.b.object, ref(op.b.id)) }, op.primary ?? null); return {};
       case 'relate': case 'unrelate': return relation(op, ref);
+      case 'set_date': case 'remove_date': return dateOp(op, ref);
       case 'unlink': { const l = all('links').find((x) => x[`${op.a.object}_id`] === op.a.id && x[`${op.b.object}_id`] === op.b.id) ?? fail('not_found: those records are not linked'); drop('links', l.id); return {}; }
       case 'log': if (!op.text?.trim() && !(op.kind !== 'note' && op.outcome)) fail(`bad_value: a ${op.kind ?? 'note'} needs text`);
         return { activity: activity(op.kind ?? 'note', op.title ?? null, op.text ?? null, copy({ outcome: op.outcome, minutes: op.minutes, source_url: op.source_url }), op.on.map((x: Json) => ({ object: x.object, id: liveId(x.object, ref(x.id)) })), op.at) };
@@ -251,11 +269,12 @@ export function createEngine(ownerId: string) {
         put('fields', { ...f, label: op.label ?? f.label, options: next }); return { field: op.key };
       }
       case 'create_pipeline': {
-        const p = put('pipelines', { id: uuid(), name: op.name, position: db.pipelines.size + 1, ...stamp() }), names: string[] = [...(op.stages ?? ['New', 'In progress'])];
-        for (const [k, n] of [['won', 'Won'], ['lost', 'Lost']]) if (!names.some((x) => stageKind(x) === k)) names.push(n);
-        names.forEach((name, i) => put('stages', { id: uuid(), pipeline_id: p.id, name, kind: stageKind(name), position: i + 1, ...stamp() })); return { id: p.id };
+        const sales = op.sales ?? true, item = itemOf(op), p = put('pipelines', { id: uuid(), name: op.name, position: db.pipelines.size + 1, sales, item, ...stamp() });
+        const stages = ((op.stages ?? (sales ? ['New', 'In progress'] : ['Idea', 'Under way'])) as (string | Json)[]).map((x): Json => (typeof x === 'string' ? { name: x, kind: stageKind(x, sales) } : { kind: 'open', ...x }));
+        for (const [kind, name] of [['won', sales ? 'Won' : 'Done'], ['lost', sales ? 'Lost' : 'Dropped']]) if (!stages.some((x) => x.kind === kind)) stages.push({ name, kind });
+        stages.forEach(({ name, kind }, i) => put('stages', { id: uuid(), pipeline_id: p.id, name, kind, position: i + 1, ...stamp() })); return { id: p.id };
       }
-      case 'update_pipeline': { put('pipelines', { ...get('pipelines', op.id), ...(op.name && { name: op.name }) }); (op.stage_order as string[] | undefined)?.forEach((id, i) => put('stages', { ...get('stages', id), position: i + 1 })); return { id: op.id }; }
+      case 'update_pipeline': { put('pipelines', { ...get('pipelines', op.id), ...(op.name && { name: op.name }), ...(op.sales != null && { sales: op.sales }), ...('item' in op && { item: itemOf(op) }) }); (op.stage_order as string[] | undefined)?.forEach((id, i) => put('stages', { ...get('stages', id), position: i + 1 })); return { id: op.id }; }
       case 'archive_pipeline':
         if (live('deals').some((d) => d.pipeline_id === op.id)) fail('in_use: move or archive its deals first');
         if (live('pipelines').length < 2) fail('locked: keep at least one pipeline');
@@ -618,7 +637,7 @@ export function createEngine(ownerId: string) {
       return copy({ import_id: importing, segment_id: sid || undefined, ...s });
     } finally { importing = ''; }
   }
-  const classOf = (op: Op) => (op.op === 'import' ? 'details' : ['create', 'update', 'upsert'].includes(op.op) ? (op.object === 'task' ? 'tasks' : 'details') : op.op === 'log' ? 'notes' : op.op === 'complete_task' ? 'tasks' : /^(un)?(link|relate)$/.test(op.op) ? 'links' : op.op === 'merge' ? 'merge' : op.op === 'start_workflow' ? 'automation' : op.op === 'approve_email' ? 'send' : op.op === 'open_booking_page' ? 'public' : op.op === 'mark_sent' ? 'notes' : /^archive|^retract/.test(op.op) ? 'delete' : op.op === 'restore' ? 'details' : 'structure');
+  const classOf = (op: Op) => (op.op === 'import' ? 'details' : /^(set|remove)_date$/.test(op.op) ? 'details' : ['create', 'update', 'upsert'].includes(op.op) ? (op.object === 'task' ? 'tasks' : 'details') : op.op === 'log' ? 'notes' : op.op === 'complete_task' ? 'tasks' : /^(un)?(link|relate)$/.test(op.op) ? 'links' : op.op === 'merge' ? 'merge' : op.op === 'start_workflow' ? 'automation' : op.op === 'approve_email' ? 'send' : op.op === 'open_booking_page' ? 'public' : op.op === 'mark_sent' ? 'notes' : /^archive|^retract/.test(op.op) ? 'delete' : op.op === 'restore' ? 'details' : 'structure');
   const takeBack = (rows: Touched[]) => { for (const r of [...rows].reverse()) if (r.before) db[r.tbl].set(r.id, r.before); else db[r.tbl].delete(r.id); };
   /** Runs all steps or none, and says which rows they touched. */
   function run(ops: Op[], keep = true): { results: Json[]; rows: Touched[] } {
@@ -749,7 +768,7 @@ export function createEngine(ownerId: string) {
     return { items, more: items.length === lim };
   }
   const reads: Record<string, (p: Json) => any> = {
-    schema: () => ({ fields: Object.fromEntries(Object.keys(TBL).map((o) => [o, fieldsOf(o)])), pipelines: live('pipelines').sort((a, b) => a.position - b.position).map((p) => ({ id: p.id, name: p.name, stages: live('stages').filter((s) => s.pipeline_id === p.id).sort((a, b) => a.position - b.position) })), segments: live('segments').sort((a, b) => (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1)).map(({ id, name, object, kind }) => ({ id, name, object, kind })), owners: [{ id: ownerId, name: 'You' }], ...settings }),
+    schema: () => ({ fields: Object.fromEntries(Object.keys(TBL).map((o) => [o, fieldsOf(o)])), pipelines: live('pipelines').sort((a, b) => a.position - b.position).map((p) => ({ id: p.id, name: p.name, sales: p.sales, item: p.item, stages: live('stages').filter((s) => s.pipeline_id === p.id).sort((a, b) => a.position - b.position) })), segments: live('segments').sort((a, b) => (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1)).map(({ id, name, object, kind }) => ({ id, name, object, kind })), owners: [{ id: ownerId, name: 'You' }], ...settings }),
     list, timeline,
     segments: (p) => live('segments').filter((s) => (!p.id || s.id === p.id) && (!p.object || s.object === p.object)).sort((a, b) => (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1)).map((s) => ({ ...s, member_count: members(s).length })),
     segment_preview: (p) => { tryRules(p.object, p.filter); return list({ object: p.object, filter: p.filter, limit: 10 }); },
@@ -776,7 +795,7 @@ export function createEngine(ownerId: string) {
     record: (p) => {
       const o = p.object, id = liveId(o, p.id), r = db[TBL[o]].get(id)!;
       const links = o === 'task' ? [] : ENDS.filter((e) => e !== o).flatMap((e) => neighbours(o, id, e).map((x: Row) => ({ object: e, id: x.id, title: title(e, x.id), primary: all('links').some((l) => l.is_primary && l[`${o}_id`] === id && l[`${e}_id`] === x.id), info: { ...x, stage: db.stages.get(x.stage_id)?.name } })));
-      return { object: o, record: out(o, r), moved: id !== p.id, links, ...(o === 'contact' && { relations: relationsOf(id) }), segments: live('segments').filter((s) => s.object === o && passes(o, r, { segment: s.id })).map(({ id: sid, name, kind }) => ({ id: sid, name, kind })), open_tasks: o === 'task' ? null : list({ object: 'task', filter: { and: [{ field: `${o}_id`, value: id }, { field: 'status', op: 'neq', value: 'completed' }] } }).rows };
+      return { object: o, record: out(o, r), moved: id !== p.id, links, ...(o === 'contact' && { relations: relationsOf(id), dates: live('dates').filter((d) => d.contact_id === id).sort((a, b) => (a.on_date < b.on_date ? -1 : 1)).map((d) => ({ what: d.what, on: d.on_date, yearly: d.yearly })) }), segments: live('segments').filter((s) => s.object === o && passes(o, r, { segment: s.id })).map(({ id: sid, name, kind }) => ({ id: sid, name, kind })), open_tasks: o === 'task' ? null : list({ object: 'task', filter: { and: [{ field: `${o}_id`, value: id }, { field: 'status', op: 'neq', value: 'completed' }] } }).rows };
     },
     search: (p) => (p.q?.trim() ? Object.keys(TBL).flatMap((o) => list({ object: o, q: p.q, limit: 6 }).rows.map((x) => ({ object: o, id: x.id, title: x.title_, detail: o === 'contact' ? x.email ?? x.phone : o === 'company' ? x.domain : o === 'deal' ? x.links_.stage : x.status }))) : []),
     board: (p) => {
@@ -788,12 +807,13 @@ export function createEngine(ownerId: string) {
       }) };
     },
     dashboard: () => {
-      const openDeals = live('deals').filter((d) => d.status === 'open'), since = (n: number) => new Date(Date.now() - n * 864e5).toISOString(), closed = live('deals').filter((d) => d.status !== 'open' && d.closed_at >= since(90)), won = closed.filter((d) => d.status === 'won');
+      const openDeals = live('deals').filter((d) => d.status === 'open'), sold = (d: Json) => db.pipelines.get(d.pipeline_id)!.sales as boolean, since = (n: number) => new Date(Date.now() - n * 864e5).toISOString(), closed = live('deals').filter((d) => sold(d) && d.status !== 'open' && d.closed_at >= since(90)), won = closed.filter((d) => d.status === 'won');
       const due = live('tasks').filter((t) => t.due_at && t.due_at >= since(30) && t.due_at <= now()), done = due.filter((t) => t.status === 'completed'), rate = (a: number, b: number) => (b ? a / b : null);
-      const groups = new Map<string, Json>();
-      for (const d of openDeals) { const s = db.stages.get(d.stage_id)!, p = db.pipelines.get(d.pipeline_id)!, k = `${p.position}|${pad(s.position)}|${d.currency}`, g = groups.get(k) ?? { pipeline: p.name, stage: s.name, currency: d.currency, deals: 0, value: 0 }; g.deals++; g.value += d.amount ?? 0; groups.set(k, g); }
+      const groups = new Map<string, Json>(), others = new Map<string, Json>(), inOrder = (m: Map<string, Json>) => [...m].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, g]) => g);
+      for (const d of openDeals.filter((x) => !sold(x))) { const s = db.stages.get(d.stage_id)!, p = db.pipelines.get(d.pipeline_id)!, k = `${pad(p.position)}|${pad(s.position)}`, g = others.get(k) ?? { pipeline: p.name, stage: s.name, deals: 0 }; g.deals++; others.set(k, g); }
+      for (const d of openDeals.filter(sold)) { const s = db.stages.get(d.stage_id)!, p = db.pipelines.get(d.pipeline_id)!, k = `${p.position}|${pad(s.position)}|${d.currency}`, g = groups.get(k) ?? { pipeline: p.name, stage: s.name, currency: d.currency, deals: 0, value: 0 }; g.deals++; g.value += d.amount ?? 0; groups.set(k, g); }
       return { date: today(), touch: touch(), tasks: list({ object: 'task', limit: 20, filter: { and: [{ field: 'due_at', op: 'lte', value: today() }, { or: [{ field: 'status', value: 'pending' }, { and: [{ field: 'status', value: 'snoozed' }, { field: 'snoozed_until', op: 'past' }] }] }] } }),
-        overdue: live('tasks').filter((t) => t.status === 'pending' && t.due_at && localDay(new Date(t.due_at)) < today()).length, pipeline: [...groups].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, g]) => g),
+        overdue: live('tasks').filter((t) => t.status === 'pending' && t.due_at && localDay(new Date(t.due_at)) < today()).length, pipeline: inOrder(groups), other_pipelines: inOrder(others),
         attention: openDeals.filter((d) => d.close_date && d.close_date < today()).map((d) => ({ id: d.id, title: d.name, close_date: d.close_date, why: 'past_close_date' })), recent: timeline({ limit: 15 }).items,
         reports: { conversion: { won: won.length, lost: closed.length - won.length, rate: rate(won.length, closed.length) }, velocity: { average_days: won.length ? Math.round((won.reduce((n, d) => n + (+new Date(d.closed_at) - +new Date(d.created_at)) / 864e5, 0) / won.length) * 10) / 10 : null }, task_completion: { due: due.length, completed: done.length, rate: rate(done.length, due.length) } },
         waiting: changes.filter((c) => c.status === 'pending').length };

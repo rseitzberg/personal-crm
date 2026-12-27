@@ -45,7 +45,7 @@ Spec sections 2 to 5, workflows (section 7, except sending and webhooks), and th
 4. A message to the owner when a key is added or removed or the emergency key is used. Until the CRM can send, Settings, Security lists it.
 5. More people: invitations, roles, teams.
 
-**To think about, from the owner:** what else a CRM for both personal and business life needs. Built so far: changeable names, birthdays, how people are related, and "keep in touch every so often". Still open: a second pipeline or another word for deals that are not sales, and other dates that matter.
+**To think about, from the owner:** what else a CRM for both personal and business life needs. Built so far: changeable names, birthdays, how people are related, and "keep in touch every so often", other dates that matter (once or every year), and pipelines that are not sales, such as home projects, with their own word for what is in them.
 
 No real contacts go in before hosting has passed its lock test and a restore test.
 
