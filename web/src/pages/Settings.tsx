@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { type Json, type Obj, api, manage } from '../api';
-import { type Field, PLURAL, low, MANY, NAME, type Names, type Stage, day, useRead, when } from '../lib';
+import { type Field, PLURAL, low, MANY, NAME, type Names, type Pipeline, day, useRead, when } from '../lib';
 import { Empty, FieldRow, Panel, useApp } from '../ui';
 import { Security } from './Security';
 
@@ -49,23 +49,25 @@ function FieldPanel({ object, f, onClose }: { object: Obj; f: Field | null; onCl
 }
 
 function Pipelines() {
-  const { schema, save } = useApp(), [name, setName] = useState('');
+  const { schema, save } = useApp(), [name, setName] = useState(''), [sales, setSales] = useState(true);
   return (
     <section>
       {schema.pipelines.map((p) => <PipelineBox key={p.id} p={p} />)}
-      <form className="tools" onSubmit={async (e) => { e.preventDefault(); if (await save([{ op: 'create_pipeline', name }], 'Pipeline added')) setName(''); }}><input aria-label="Name of the new pipeline" placeholder="New pipeline" required value={name} onChange={(e) => setName(e.target.value)} /><button>Add pipeline</button></form>
+      <form className="tools" onSubmit={async (e) => { e.preventDefault(); if (await save([{ op: 'create_pipeline', name, sales }], 'Pipeline added')) { setName(''); setSales(true); } }}><input aria-label="Name of the new pipeline" placeholder="New pipeline" required value={name} onChange={(e) => setName(e.target.value)} /><label className="check"><input type="checkbox" checked={sales} onChange={(e) => setSales(e.target.checked)} /> For sales</label><button>Add pipeline</button></form>
     </section>
   );
 }
-function PipelineBox({ p }: { p: { id: string; name: string; stages: Stage[] } }) {
+function PipelineBox({ p }: { p: Pipeline }) {
   const { save } = useApp(), [add, setAdd] = useState('');
   const rename = (op: string, id: string, old: string) => (e: React.FocusEvent<HTMLInputElement>) => { const v = e.target.value.trim(); if (v && v !== old) void save([{ op, id, name: v }], 'Renamed'); else e.target.value = old; };
   const swap = (i: number) => { const ids = p.stages.map((s) => s.id); [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]]; void save([{ op: 'update_pipeline', id: p.id, stage_order: ids }], 'Moved'); };
   return (
     <div className="box">
       <div className="tools"><input key={p.name} aria-label="Pipeline name" defaultValue={p.name} onBlur={rename('update_pipeline', p.id, p.name)} /><button onClick={() => void save([{ op: 'archive_pipeline', id: p.id }], 'Pipeline archived')}>Archive</button></div>
+      <div className="tools"><label className="check"><input type="checkbox" checked={p.sales} onChange={(e) => void save([{ op: 'update_pipeline', id: p.id, sales: e.target.checked }], 'Saved')} /> For sales: count its money, and what is won and lost</label>
+        <label>One of them is called <input key={p.item} maxLength={30} placeholder={NAME.deal} aria-label={`What one thing in ${p.name} is called`} defaultValue={p.item ?? ''} onBlur={(e) => { const v = e.target.value.trim(); if (v !== (p.item ?? '')) void save([{ op: 'update_pipeline', id: p.id, item: v }], 'Saved'); }} /></label></div>
       <ol className="order">{p.stages.map((s, i) => <li key={s.id}><input key={s.name} aria-label={`Stage ${i + 1}`} defaultValue={s.name} onBlur={rename('update_stage', s.id, s.name)} />
-        <span>{s.kind !== 'open' && <small>{s.kind === 'won' ? 'Won stage' : 'Lost stage'}</small>}<button aria-label={`Move ${s.name} up`} disabled={!i} onClick={() => swap(i)}>Up</button><button aria-label={`Archive ${s.name}`} onClick={() => void save([{ op: 'archive_stage', id: s.id }], 'Stage archived')}>Archive</button></span></li>)}</ol>
+        <span>{s.kind !== 'open' && <small>{s.kind === 'won' ? (p.sales ? 'Won stage' : 'Ends well') : p.sales ? 'Lost stage' : 'Ends without a result'}</small>}<button aria-label={`Move ${s.name} up`} disabled={!i} onClick={() => swap(i)}>Up</button><button aria-label={`Archive ${s.name}`} onClick={() => void save([{ op: 'archive_stage', id: s.id }], 'Stage archived')}>Archive</button></span></li>)}</ol>
       <form className="tools" onSubmit={async (e) => { e.preventDefault(); if (await save([{ op: 'create_stage', pipeline_id: p.id, name: add }], 'Stage added')) setAdd(''); }}><input aria-label={`New stage in ${p.name}`} placeholder="New stage" required value={add} onChange={(e) => setAdd(e.target.value)} /><button>Add stage</button></form>
     </div>
   );

@@ -174,12 +174,23 @@ test('meetings: plan one, make a booking page, open it, and book as a visitor', 
 });
 
 test('people: related to each other, and who to keep in touch with', async ({ page }) => {
-  const touch = page.locator('section', { has: page.getByRole('heading', { name: 'Birthdays and keeping in touch' }) }); await expect(touch).toContainText('Rosa WhitcombeBirthday today, turns'); await expect(touch).toContainText('Dev AnandBirthday tomorrow');
-  await expect(page.locator('h1 + section')).toContainText('Birthdays and keeping in touch'); await expect(page.locator('h1 + section + .notice')).toContainText('waiting for you');
+  const touch = page.locator('section', { has: page.getByRole('heading', { name: 'Dates and keeping in touch' }) }); await expect(touch).toContainText('Rosa WhitcombeBirthday today, turns'); await expect(touch).toContainText('Dev AnandBirthday tomorrow');
+  await expect(page.locator('h1 + section')).toContainText('Dates and keeping in touch'); await expect(page.locator('h1 + section + .notice')).toContainText('waiting for you');
   expect((await touch.boundingBox())!.y).toBeLessThan(400); await touch.getByRole('button', { name: /^Show/ }).click(); await expect(touch).toContainText('planned every 14 days'); await expect(touch).not.toContainText('Omar Haddad');
   await openContact(page, 'Sofia Marek'); const box = page.locator('.right section', { hasText: 'Related people' }); await box.getByRole('button', { name: 'Add' }).click(); await box.getByRole('searchbox').fill('priya'); await box.getByRole('button', { name: /Priya Lindqvist/ }).click();
   await box.getByLabel("Priya Lindqvist is Sofia Marek's").fill('Mother'); await box.getByRole('button', { name: 'Save' }).click(); await expect(box.locator('.cards')).toContainText('Mother');
   await box.getByRole('link', { name: 'Priya Lindqvist' }).click(); await expect(page.getByRole('heading', { name: 'Priya Lindqvist', level: 1 })).toBeVisible(); await expect(box.locator('.cards')).toContainText('Child'); await box.getByRole('button', { name: 'Remove relation with Sofia Marek' }).click(); await expect(box).toContainText('None yet');
+});
+
+test('dates that matter: on Home and on a contact; and a pipeline that is not sales', async ({ page }) => {
+  const touch = page.locator('section', { has: page.getByRole('heading', { name: 'Dates and keeping in touch' }) }); await expect(touch).toContainText('Wedding anniversary in 6 days');
+  await openContact(page, 'Sofia Marek'); const box = page.locator('.right section', { hasText: 'Dates that matter' }); await box.getByRole('button', { name: 'Add' }).click(); await box.getByLabel('What is it?').fill('Name day'); await box.getByLabel('Date', { exact: true }).fill('2001-05-15'); await box.getByRole('button', { name: 'Save' }).click();
+  await expect(box.locator('.cards')).toContainText('Name dayMay 15, 2001, every year'); await expect(page.locator('.mid')).toContainText('Name day'); await box.getByRole('button', { name: 'Remove Name day' }).click(); await expect(box).toContainText('None yet');
+  await go(page, '/deals'); await page.getByLabel('Pipeline').selectOption({ label: 'Home projects' }); await expect(page.getByRole('heading', { name: 'Home projects', level: 1 })).toBeVisible(); await expect(page.locator('.board')).toContainText('Raised garden beds'); await expect(page.locator('.board')).toContainText('Dropped'); await expect(page.locator('.board')).not.toContainText('$');
+  await page.getByRole('button', { name: 'New project' }).click(); const d = page.getByRole('dialog'); await expect(d.getByLabel('Amount')).toHaveCount(0); await d.getByLabel('Name', { exact: true }).fill('Fix the gate'); await d.getByLabel('Target date').fill('2030-01-02'); await d.getByRole('button', { name: 'Add', exact: true }).click(); await toast(page, 'Project added');
+  await page.getByRole('link', { name: 'Fix the gate' }).click(); await expect(page.locator('.sub')).toHaveText('Home projects · Idea'); await expect(page.locator('.props')).toContainText('Target date'); await expect(page.locator('.props')).not.toContainText('Status');
+  await go(page, '/settings/pipelines'); await page.getByLabel('Name of the new pipeline').fill('Trips'); await page.locator('form', { has: page.getByLabel('Name of the new pipeline') }).getByLabel('For sales').uncheck(); await page.getByRole('button', { name: 'Add pipeline' }).click(); await toast(page, 'Pipeline added');
+  await expect(page.getByLabel('What one thing in Trips is called')).toBeVisible(); await expect(page.locator('.box', { has: page.getByLabel('What one thing in Trips is called') })).toContainText('Ends well');
 });
 
 test('emails: from a template, preview, approve, mark as sent', async ({ page }) => {

@@ -29,6 +29,7 @@ export function Home() {
           {pipes.map((p) => <div key={p}>{pipes.length > 1 && <h3>{p}</h3>}<table className="bars"><tbody>{lines.filter((l) => l.pipeline === p).map((l) => (
             <tr key={l.stage + l.currency}><th scope="row">{l.stage}</th><td><i style={{ width: `${(l.value / max) * 100}%` }} /></td><td>{l.deals}</td><td>{money(l.value, l.currency)}</td></tr>))}</tbody></table></div>)}
           {!lines.length && <Empty>No open {low('deal', true)}.</Empty>}
+          {[...new Set((d.other_pipelines as Json[]).map((l) => l.pipeline as string))].map((p) => <div key={p}><h3>{p}</h3><ul className="plain">{d.other_pipelines.filter((l: Json) => l.pipeline === p).map((l: Json) => <li key={l.stage}>{l.stage} <small>{l.deals}</small></li>)}</ul></div>)}
           {d.attention.length > 0 && <><h3>Needs attention</h3><ul className="plain">{d.attention.map((x: Json) => (
             <li key={x.id}><a href={`#/deals/${x.id}`}>{x.title}</a> <small>{x.why === 'past_close_date' ? `close date was ${day(x.close_date)}` : 'nothing for two weeks'}</small></li>))}</ul></>}
         </section>

@@ -7,7 +7,8 @@ export const structure: Op[] = [
   { op: 'create_field', object: 'company', label: 'Units serviced', type: 'number' },
   { op: 'create_field', object: 'contact', label: 'Preferred channel', type: 'enum', options: ['Call', 'Text', 'Email'] },
   { op: 'create_field', object: 'contact', label: 'How we met', type: 'text' },
-  { op: 'create_pipeline', name: 'Partnerships', stages: ['Idea', 'Talking', 'Agreed'] },
+  { op: 'create_pipeline', name: 'Partnerships', sales: false, item: 'Partnership', stages: ['Idea', 'Talking', { name: 'Agreed', kind: 'won' }] },
+  { op: 'create_pipeline', name: 'Home projects', sales: false, item: 'Project', stages: ['Idea', 'Getting quotes', 'Under way'] },
 ];
 
 const co = (ref: string, name: string, domain: string, phone: string, industry: string, units?: number): Op =>
@@ -25,6 +26,10 @@ export const family: Op[] = [
   { op: 'create', object: 'contact', ref: 'lily', values: { first_name: 'Lily', last_name: 'Whitcombe', lifecycle_stage: 'personal', birthday: born(2016, 9) } },
   { op: 'create', object: 'contact', ref: 'omar', values: { first_name: 'Omar', last_name: 'Haddad', phone: '+1 312 555 0168', lifecycle_stage: 'personal', keep_in_touch_days: 30 } },
   { op: 'update', object: 'contact', id: 'ANA', values: { birthday: born(1984, 4), keep_in_touch_days: 30 } }, { op: 'update', object: 'contact', id: 'BEN', values: { keep_in_touch_days: 14 } },
+  { op: 'set_date', contact: 'ANA', what: 'Wedding anniversary', on: born(2012, 6) }, { op: 'set_date', contact: 'BEN', what: 'Wedding anniversary', on: born(2012, 6) },
+  { op: 'set_date', contact: '$dev', what: 'First day at the new job', on: date(8), yearly: false }, { op: 'set_date', contact: '$rosa', what: 'Moved into the new house', on: born(2020, 60) },
+  { op: 'create', object: 'deal', ref: 'beds', values: { name: 'Raised garden beds', pipeline_id: 'Home projects', stage_id: 'Getting quotes', close_date: date(75) } }, { op: 'link', a: { object: 'deal', id: '$beds' }, b: { object: 'contact', id: '$rosa' } },
+  { op: 'create', object: 'deal', ref: 'attic', values: { name: 'Insulate the attic', pipeline_id: 'Home projects', stage_id: 'Under way', close_date: date(20) } }, { op: 'create', object: 'deal', values: { name: 'Repaint the hallway', pipeline_id: 'Home projects', stage_id: 'Idea' } },
   talk('rosa', 'call', 12, 'She is planning the garden for spring and wants help with the raised beds.'), talk('dev', 'meeting', 48, 'Dinner downtown. He starts a new job after the holidays.'),
   talk('grace', 'call', 130, 'The lease runs until June. She will send the new terms.'), talk('omar', 'call', 9, 'Talked about the fishing trip.'),
   { op: 'log', kind: 'call', text: 'Caught up. He is thinking about a second location.', at: day(-20, 17), on: [{ object: 'contact', id: 'BEN' }] },

@@ -1,7 +1,7 @@
 import { Star, X } from 'lucide-react';
 import { useState } from 'react';
 import type { Json, Obj, Op } from '../api';
-import { type Field, MANY, NAME, PLURAL, go, hrefOf, money, useRead } from '../lib';
+import { type Field, dealField, day, MANY, NAME, PLURAL, go, hrefOf, money, useRead } from '../lib';
 import { CreatePanel, Empty, FieldRow, Input, Panel, Problem, RecordPicker, Value, outgoing, useApp } from '../ui';
 import { EmailPanel } from './Emails';
 import { TaskRow } from './Tasks';
@@ -13,7 +13,8 @@ export function RecordPage({ object, id }: { object: Obj; id: string }) {
   const [full, setFull] = useState(false), [doing, setDoing] = useState<'note' | 'call' | 'email' | 'meeting' | 'task' | 'plan' | 'merge' | 'write' | null>(null);
   if (!data) return <Problem text={error} />;
   const r = data.record as Json, rid = r.id as string;
-  const fields = schema.fields[object].filter((f) => full || ['email', 'phone'].includes(f.key) || (r[f.key] != null && r[f.key] !== '' && !(Array.isArray(r[f.key]) && !r[f.key].length)));
+  const pipe = object === 'deal' ? schema.pipelines.find((p) => p.id === r.pipeline_id) : undefined;
+  const fields = schema.fields[object].flatMap((f) => dealField(f, pipe) ?? (r[f.key] != null && f.key === 'amount' ? f : [])).filter((f) => full || ['email', 'phone'].includes(f.key) || (r[f.key] != null && r[f.key] !== '' && !(Array.isArray(r[f.key]) && !r[f.key].length)));
   const task = { [`${object}_id`]: rid, links_: { [object]: { title: r.title_ } } };
   return (
     <>
@@ -23,7 +24,7 @@ export function RecordPage({ object, id }: { object: Obj; id: string }) {
       <div className="record">
         <section className="left">
           <h1>{r.title_}</h1>
-          {object === 'deal' && <p className="sub">{money(r.amount, r.currency)} · {r.links_.stage}</p>}
+          {object === 'deal' && <p className="sub">{[money(r.amount, r.currency), pipe?.sales === false && pipe.name, r.links_.stage].filter(Boolean).join(' · ')}</p>}
           {object === 'contact' && (r.job_title || r.links_.company) && <p className="sub">{[r.job_title, r.links_.company?.title].filter(Boolean).join(', ')}</p>}
           <div className="actions">
             {r.phone && <a className="button" href={`tel:${r.phone.replace(/[^\d+]/g, '')}`}>Call</a>}
@@ -41,6 +42,7 @@ export function RecordPage({ object, id }: { object: Obj; id: string }) {
         <div className="mid"><Timeline object={object} id={rid} /></div>
         <aside className="right">
           {ENDS.filter((o) => o !== object).map((o) => <Linked key={o} object={o} from={{ object, id: rid }} links={data.links.filter((l: Json) => l.object === o)} />)}
+          {object === 'contact' && <Dates id={rid} list={data.dates} />}
           {object === 'contact' && <Relations id={rid} title={r.title_} list={data.relations} />}
           {data.segments.length > 0 && <section><h2>Segments</h2><p>{data.segments.map((s: Json, i: number) => <span key={s.id}>{i > 0 && ', '}<a href={`#/${PLURAL[object]}?segment=${s.id}`}>{s.name}</a></span>)}</p></section>}
           <section><h2>Open tasks</h2><ul className="tasks">{data.open_tasks.map((t: Json) => <TaskRow key={t.id} t={t} />)}</ul>{!data.open_tasks.length && <Empty>None.</Empty>}</section>
@@ -88,6 +90,25 @@ function Linked({ object: o, from, links }: { object: Obj; from: { object: Obj; 
       {!links.length && !adding && <Empty>None linked.</Empty>}
       {links.length > 0 && <a href={`#/${word}?as=table&linked=${from.object}&id=${from.id}`}>View all in a table</a>}
       {making && <CreatePanel object={o} start={o === 'deal' ? { pipeline_id: schema.pipelines[0]?.id, ...making } : making} linkTo={from} onClose={() => { setMaking(null); setAdding(false); }} />}
+    </section>
+  );
+}
+
+/** Anniversaries and other days worth remembering. The birthday has its own field. */
+function Dates({ id, list }: { id: string; list: Json[] }) {
+  const { save } = useApp(), [adding, setAdding] = useState(false), [what, setWhat] = useState(''), [on, setOn] = useState(''), [yearly, setYearly] = useState(true);
+  return (
+    <section>
+      <h2>Dates that matter <button className="link" onClick={() => setAdding(!adding)}>{adding ? 'Close' : 'Add'}</button></h2>
+      {adding && <form onSubmit={async (e) => { e.preventDefault(); if (await save([{ op: 'set_date', contact: id, what, on, yearly }], 'Date saved')) { setAdding(false); setWhat(''); setOn(''); setYearly(true); } }}>
+        <FieldRow field={{ label: 'What is it?' }}>{(i) => <><input id={i} autoFocus required maxLength={60} list="dates" placeholder="Wedding anniversary" value={what} onChange={(e) => setWhat(e.target.value)} />
+          <datalist id="dates">{['Wedding anniversary', 'Work anniversary', 'Name day', 'First met', 'In memory of'].map((x) => <option key={x} value={x} />)}</datalist></>}</FieldRow>
+        <FieldRow field={{ label: 'Date' }}>{(i) => <input id={i} type="date" required value={on} onChange={(e) => setOn(e.target.value)} />}</FieldRow>
+        <label className="check"><input type="checkbox" checked={yearly} onChange={(e) => setYearly(e.target.checked)} /> Comes back every year</label>
+        <button className="main">Save</button></form>}
+      <ul className="cards">{list.map((x) => <li key={x.what}><div>{x.what}<small>{day(x.on)}{x.yearly && ', every year'}</small></div>
+        <button className="icon" aria-label={`Remove ${x.what}`} title="Remove" onClick={() => void save([{ op: 'remove_date', contact: id, what: x.what }], 'Removed')}><X size={16} /></button></li>)}</ul>
+      {!list.length && !adding && <Empty>None yet.</Empty>}
     </section>
   );
 }

@@ -1,7 +1,7 @@
 import { X } from 'lucide-react';
 import { type ReactNode, createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import { type Json, type Obj, type Op, explain, read, undo, write } from './api';
-import { type Field, type Schema, NAME, a, hrefOf, low, show, toLocalInput, useDebounced } from './lib';
+import { type Field, type Schema, dealField, NAME, a, hrefOf, low, show, toLocalInput, useDebounced } from './lib';
 
 type Toast = { id: number; text: string; bad?: boolean; undo?: string };
 type Ctx = { schema: Schema; say: (text: string, o?: { bad?: boolean; undo?: string }) => void;
@@ -142,15 +142,16 @@ const QUICK: Record<Obj, string[]> = {
 /** New record, linked to where you came from if that is given. */
 export function CreatePanel({ object, start = {}, linkTo, onClose, onDone }: { object: Obj; start?: Json; linkTo?: { object: Obj; id: string }; onClose: () => void; onDone?: (id: string) => void }) {
   const { schema, save } = useApp(), [v, set] = useState<Json>(object === 'task' ? { task_type: 'todo', priority: 'normal', ...start } : object === 'deal' ? { pipeline_id: schema.pipelines[0]?.id, ...start } : start), [busy, setBusy] = useState(false), [all, setAll] = useState(false);
-  const fields = schema.fields[object].filter((f) => !f.read_only && (QUICK[object].includes(f.key) || (['minutes', 'place'].includes(f.key) && v.task_type === 'meeting') || (all && !['minutes', 'place'].includes(f.key) && (!f.standard || !['status', 'snoozed_until', 'outcome', 'next_step', 'next_date', 'source_ref'].includes(f.key)))));
+  const pipe = object === 'deal' ? schema.pipelines.find((p) => p.id === v.pipeline_id) ?? schema.pipelines[0] : undefined, word = pipe?.item ?? NAME[object];
+  const fields = schema.fields[object].flatMap((f) => dealField(f, pipe) ?? []).filter((f) => !f.read_only && (QUICK[object].includes(f.key) || (['minutes', 'place'].includes(f.key) && v.task_type === 'meeting') || (all && !['minutes', 'place'].includes(f.key) && (!f.standard || !['status', 'snoozed_until', 'outcome', 'next_step', 'next_date', 'source_ref'].includes(f.key)))));
   return (
-    <Panel title={`New ${low(object)}`} onClose={onClose}>
+    <Panel title={`New ${word.toLowerCase()}`} onClose={onClose}>
       <form onSubmit={async (e) => {
         e.preventDefault(); setBusy(true);
         const values = Object.fromEntries(schema.fields[object].filter((f) => v[f.key] != null && v[f.key] !== '').map((f) => [f.key, outgoing(f, v[f.key])]));
         const ops: Op[] = [{ op: 'create', object, ref: 'new', values }];
         if (linkTo) ops.push({ op: 'link', a: linkTo, b: { object, id: '$new' } });
-        const r = await save(ops, `${NAME[object]} added`);
+        const r = await save(ops, `${word} added`);
         setBusy(false);
         if (r) { onClose(); onDone?.(r.results[0].id); }
       }}>

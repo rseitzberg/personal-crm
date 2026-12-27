@@ -116,7 +116,9 @@ A meeting is a task with `"task_type": "meeting"`: `due_at` is the start, `minut
 ## People and keeping in touch
 
 - `{"op": "relate", "contact": id, "other": id, "what": "Sister"}` says who the other person is to the contact. `back` says it the other way round; common ones are filled in. There is one relation per pair, so sending it again replaces it. `unrelate` removes it. `record` answers with `relations`.
-- The contact field `keep_in_touch_days` is how often the owner wants to be in touch. `dashboard` answers with `touch`: who is due, and birthdays in the next two weeks. A call, email, meeting or finished task of those kinds counts as being in touch. A note does not.
+- `{"op": "set_date", "contact": id, "what": "Wedding anniversary", "on": "2012-06-14"}` keeps a date that matters. It comes back every year unless `"yearly": false`. There is one date per name, so sending it again replaces it. `remove_date` removes it. `record` answers with `dates`. The birthday is a field, not one of these.
+- `{"op": "create_pipeline", "name": "Home projects", "sales": false, "item": "Project"}` makes a pipeline for something that is not sales. Its end stages are Done and Dropped, and it stays out of `pipeline_value`, `conversion` and `velocity` unless you ask for that pipeline. `dashboard` counts it under `other_pipelines`. `update_pipeline` can change both. What is in it is still a `deal` here.
+- The contact field `keep_in_touch_days` is how often the owner wants to be in touch. `dashboard` answers with `touch`: who is due, and `birthdays` and other `dates` in the next two weeks. A call, email, meeting or finished task of those kinds counts as being in touch. A note does not.
 
 ## Listening
 
