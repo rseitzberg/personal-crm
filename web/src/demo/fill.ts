@@ -9,7 +9,7 @@ export async function fill(crm: Doors) {
   const people = (await crm.read('list', { object: 'contact' })).rows as Json[], key = crm.addBot('Scout');
   // a workflow a bot prepared; only the owner can start it
   await crm.bot(key, [draft], { reason: 'You asked me to keep in touch with people who have gone quiet.' });
-  const named = (ops: Json[]) => JSON.parse(JSON.stringify(ops).replace(/"(PRIYA|ANA|BEN|MAYA|LUIS)"/g, (_, n: string) => `"${people.find((p) => p.first_name.toUpperCase() === n)!.id}"`));
+  const named = (ops: Json[]) => JSON.parse(JSON.stringify(ops).replace(/"(PRIYA|ANA|BEN|MAYA|LUIS|TOM)"/g, (_, n: string) => `"${people.find((p) => p.first_name.toUpperCase() === n)!.id}"`));
   await crm.write(named(family));
   for (const { ops, meta } of fromBot) await crm.bot(key, named(ops), meta);
   await crm.write(named(letters)); await crm.write(pages);

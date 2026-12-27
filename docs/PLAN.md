@@ -35,15 +35,16 @@ Updated 2026-12-27. The full plan with later phases lives in the owner's plan do
 
 ## Done
 
-Spec sections 2 to 5, workflows (section 7, except sending and webhooks), and the bot connection from section 1: records, custom fields, links with a primary, permanent timeline, tables with filters and saved views, record pages, tasks, deals board, dashboard with reports, import from CSV with column matching and a check before saving, segments (fixed and self-updating), review with edit, approve, reject and undo, settings, sign-in with a password and security keys (tested with virtual keys, not yet on a hosted project), news on Home about everything bots saved (look, undo, send back), a guard that stops a bot stuck in a loop, workflows with triggers, waits, branches and hand-offs to a bot, changeable names, and email templates and drafts (section 6) to one person or many, with a preview for each person and the owner's approval. The owner sends them from their own mail app. Meetings and booking pages work too (also section 6, except calendar sync and reminders). For the personal side: how people are related, birthdays, and how often to be in touch, shown on Home.
+Spec sections 2 to 5, workflows (section 7, except sending and webhooks), and the bot connection from section 1: records, custom fields, links with a primary, permanent timeline, tables with filters and saved views, record pages, tasks, deals board, dashboard with reports, import from CSV with column matching and a check before saving, segments (fixed and self-updating), review with edit, approve, reject and undo, settings, sign-in with a password and security keys (tested with virtual keys, not yet on a hosted project), one Activity page with everything that happened with everyone (calls, texts, social media messages, emails, notes, meetings, finished tasks), news on Home about everything bots saved (look, undo, send back), a guard that stops a bot stuck in a loop, workflows with triggers, waits, branches and hand-offs to a bot, changeable names, and email templates and drafts (section 6) to one person or many, with a preview for each person and the owner's approval. The owner sends them from their own mail app. Meetings and booking pages work too (also section 6, except calendar sync and reminders). For the personal side: how people are related, birthdays, and how often to be in touch, shown on Home.
 
 ## Next
 
 1. Hosting, backups and restore, then a read-only Google Contacts copy, then sync both ways. **Needs the owner:** which hosting, any cost, and a Google Cloud project once there is an address.
 2. Sending email from the CRM, scheduled sending, sequences and tracking, then email and calendar sync. **Needs the owner:** which sending service, and its cost.
 3. A timer for waiting workflow steps, and webhooks. Both come with hosting.
-4. A message to the owner when a key is added or removed or the emergency key is used. Until the CRM can send, Settings, Security lists it.
-5. More people: invitations, roles, teams.
+4. Texts and social media messages that arrive by themselves. Today the owner or a bot writes them down. Each source needs its own connection, and some cost money, so the owner picks which.
+5. A message to the owner when a key is added or removed or the emergency key is used. Until the CRM can send, Settings, Security lists it.
+6. More people: invitations, roles, teams.
 
 **To think about, from the owner:** what else a CRM for both personal and business life needs. Built so far: changeable names, birthdays, how people are related, and "keep in touch every so often", other dates that matter (once or every year), and pipelines that are not sales, such as home projects, with their own word for what is in them.
 
