@@ -175,6 +175,7 @@ test('meetings: plan one, make a booking page, open it, and book as a visitor', 
 
 test('people: related to each other, and who to keep in touch with', async ({ page }) => {
   const touch = page.locator('section', { has: page.getByRole('heading', { name: 'Birthdays and keeping in touch' }) }); await expect(touch).toContainText('Rosa WhitcombeBirthday today, turns'); await expect(touch).toContainText('Dev AnandBirthday tomorrow');
+  await expect(page.locator('h1 + section')).toContainText('Birthdays and keeping in touch'); await expect(page.locator('h1 + section + .notice')).toContainText('waiting for you');
   expect((await touch.boundingBox())!.y).toBeLessThan(400); await touch.getByRole('button', { name: /^Show/ }).click(); await expect(touch).toContainText('planned every 14 days'); await expect(touch).not.toContainText('Omar Haddad');
   await openContact(page, 'Sofia Marek'); const box = page.locator('.right section', { hasText: 'Related people' }); await box.getByRole('button', { name: 'Add' }).click(); await box.getByRole('searchbox').fill('priya'); await box.getByRole('button', { name: /Priya Lindqvist/ }).click();
   await box.getByLabel("Priya Lindqvist is Sofia Marek's").fill('Mother'); await box.getByRole('button', { name: 'Save' }).click(); await expect(box.locator('.cards')).toContainText('Mother');
