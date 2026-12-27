@@ -29,6 +29,11 @@ describe('who gets in', () => {
   test('every table has row-level security and no function is open to everyone', async () => {
     const open = await crm.pg.query(`select relname from pg_class c join pg_namespace n on n.oid = relnamespace where nspname = 'crm' and relkind = 'r' and not relrowsecurity`);
     expect(open.rows).toEqual([]);
+    // forced, so that it holds for the owner of the tables too, with the one policy that lets our own role in
+    const unforced = await crm.pg.query(`select relname from pg_class c join pg_namespace n on n.oid = relnamespace where nspname in ('crm', 'crm_api') and relkind in ('r', 'p')
+      and (not relforcerowsecurity or (select array_agg(polname || ':' || polroles::regrole[]::text) from pg_policy where polrelid = c.oid) is distinct from array['ours:{crm_migrator}'])`);
+    expect(unforced.rows).toEqual([]);
+    expect((await crm.pg.query(`select relname from pg_class c join pg_namespace n on n.oid = relnamespace where nspname = 'crm_api' and relkind in ('r', 'p', 'v', 'm', 'f')`)).rows).toEqual([]);
     const pub = await crm.pg.query(`select proname from pg_proc p join pg_namespace n on n.oid = pronamespace where nspname in ('crm', 'crm_api')
       and exists (select 1 from aclexplode(coalesce(proacl, acldefault('f', proowner))) a where a.grantee = 0)`);
     expect(pub.rows).toEqual([]);

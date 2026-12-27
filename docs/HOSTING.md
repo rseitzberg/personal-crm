@@ -67,6 +67,31 @@ Settings, Environments. Each holds the secrets of one copy, so the demo's job ca
 
 On GitHub's free plan these need a public repository. Make `personal` with its reviewer **before** any workflow names it: GitHub creates a missing environment by itself, without any approval. Save the real copy's secrets only there, never as repository secrets, which every job on every branch can read.
 
+## Safety settings
+
+Only the owner can change these. What the repository itself can do is done: workflows can only read unless a job says otherwise, every action is pinned to a full commit, a pull request's run gets no secret, and a test fails if a table of ours lacks its row-level security.
+
+**Now, on GitHub:**
+
+- [ ] Settings, Advanced Security: **Dependency graph**, **Dependabot alerts**, **Dependabot security updates**, **Secret Protection** with **Push protection**, and **Private vulnerability reporting** on. Free for a public repository.
+- [ ] Settings, Actions, General: **Require approval for all external contributors**, so that a stranger's pull request runs nothing by itself. **Read repository contents and packages permissions**, and **Allow GitHub Actions to create and approve pull requests** off.
+- [ ] The same page, last: **Require actions to be pinned to a full-length commit SHA**.
+- [ ] Settings, Environments, `demo`: Deployment branches and tags, **Selected branches and tags**, `main` only.
+- [x] Settings, Rules: `main` cannot be deleted or force-pushed, changes only by pull request, and needs both checks. No review is required, because one person cannot approve their own.
+
+**With the real copy, before any contact goes in:**
+
+- [ ] GitHub: the environment `personal`, `main` only, with the owner as required reviewer. All of its secrets go only there.
+- [ ] Supabase: its own paid project with the **spend cap** on. Look at the project's name before every change.
+- [ ] Supabase, Authentication: new sign-ups, anonymous sign-ins and every social sign-in **off**, email confirmation **on**, passwords of at least 12 characters. Authenticator codes are not needed: the CRM asks for a security key, which is stronger, and the database checks that itself.
+- [ ] The CRM's own database role gets a random password of 20 characters or more, saved only in `personal`. Delete the setup query from the SQL Editor after running it.
+- [ ] `crm_api` is exposed last, and `crm` never.
+- [ ] The final address is settled before the first security key is added. Keys only work for the address they were added at.
+- [ ] An encrypted backup is made, and one is restored as a test.
+- [ ] Signed out, in a private tab: only the sign-in form shows, the page source has no `sb_secret_`, and making an account is refused.
+
+On Quorumplane's demo project all settings for the whole project are Quorumplane's to change. Cloudflare Access and paid extras can wait.
+
 ## The demo on Quorumplane's free demo project
 
 Made-up data only. The owner agreed to it on 2026-12-26. It lives beside Quorumplane's own tables, in the schemas `crm` and `crm_api`, and the CRM's role can reach nothing else there.
@@ -74,7 +99,7 @@ Made-up data only. The owner agreed to it on 2026-12-26. It lives beside Quorump
 Once, by the owner:
 
 1. **Supabase**, the demo project, Authentication, Users: add the user `crm@demo.example` with a password of their choice, confirmed.
-2. **Supabase**, SQL Editor: run `supabase/demo-setup.sql`. It answers one line.
+2. **Supabase**, SQL Editor: run `supabase/demo-setup.sql`. It answers one line. Then delete the query from the editor: it holds no password, but running it again makes a new one and locks the workflow out.
 3. **GitHub**, this repository, Settings, Environments, `demo` (make it if it is not there), **Add environment secret**: save that line as `CRM_DEMO_DB`.
 4. Run the workflow **Demo database**. It applies the migrations, makes that user the owner and fills in made-up data. From then on it runs by itself when a merge to `main` has new migrations.
 5. Only after that has passed, **Supabase**, API settings, Exposed schemas: **add** `crm_api` and keep everything that is there. (Before the schema exists, this stops the API of the whole project.)
