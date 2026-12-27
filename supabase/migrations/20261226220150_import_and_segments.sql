@@ -64,8 +64,9 @@ begin
   elsif what = 'archive_segment' then
     if exists (select 1 from crm.segments x where x.archived_at is null and x.id <> s.id and (strpos(x.filter::text, s.id::text) > 0)) or
        exists (select 1 from crm.views v where strpos(v.definition::text, s.id::text) > 0) or
-       exists (select 1 from crm.workflows w where w.archived_at is null and strpos(w.trigger::text || w.steps::text, s.id::text) > 0) then
-      raise exception 'in_use: another segment, a saved view or a workflow uses "%"', s.name;
+       exists (select 1 from crm.workflows w where w.archived_at is null and strpos(w.trigger::text || w.steps::text, s.id::text) > 0) or
+       exists (select 1 from crm.emails e where e.archived_at is null and e.state = 'draft' and s.id = any (e.segments)) then
+      raise exception 'in_use: another segment, a saved view, a workflow or an email draft uses "%"', s.name;
     end if;
     update crm.segments set archived_at = now() where id = s.id;
   end if;

@@ -324,7 +324,7 @@ create function crm.change_json(c crm.changes, full_ boolean) returns jsonb lang
     'import', case when c.ops @> '[{"op":"import"}]' then jsonb_build_object('name', c.ops -> 0 -> 'name') || coalesce(c.result -> 0, '{}') end,
     'rows', case when full_ then coalesce(c.preview, crm.preview_of(c.id)) end,
     'titles', (select coalesce(jsonb_agg(distinct t), '[]') from (select coalesce(x ->> 'title', nullif(concat_ws(' ', coalesce(x -> 'after' ->> 'first_name', x -> 'before' ->> 'first_name'),
-        coalesce(x -> 'after' ->> 'last_name', x -> 'before' ->> 'last_name')), ''), x -> 'after' ->> 'name', x -> 'after' ->> 'label', x -> 'after' ->> 'title') t
+        coalesce(x -> 'after' ->> 'last_name', x -> 'before' ->> 'last_name')), ''), x -> 'after' ->> 'name', x -> 'after' ->> 'label', x -> 'after' ->> 'title', nullif(x -> 'after' ->> 'subject', '')) t
       from jsonb_array_elements(coalesce(c.preview, crm.preview_of(c.id))) x limit 5) z where t is not null)) $$;
 
 create function crm.r_changes(p jsonb) returns jsonb language sql stable set search_path = '' as $$
@@ -353,6 +353,9 @@ begin
     when 'import_map' then return crm.guess_map(p -> 'columns');
     when 'imports' then return crm.r_imports(p);
     when 'workflows' then return crm.r_workflows(p);
+    when 'templates' then return crm.r_templates(p);
+    when 'emails' then return crm.r_emails(p);
+    when 'email_preview' then return crm.r_email_preview(p);
     when 'workflow_estimate' then return crm.r_list(jsonb_build_object('object', p -> 'object', 'filter', p -> 'trigger' -> 'filter', 'limit', 10));
     else raise exception 'unknown_action: %', action;
   end case;

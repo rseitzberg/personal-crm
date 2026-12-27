@@ -101,7 +101,10 @@ await step('2000 rows from a bot wait, are approved, and can be undone, without 
   assert.equal(asked.status, 'pending'); assert.equal(asked.results[0].contacts_created, 2000);
   assert.equal((await timed('approve', () => rpc('decide', { id: asked.review_id, approve: true, note: null, ops: null }, token))).status, 'approved');
   await timed('open the list', () => rpc('read', { action: 'list', args: { object: 'contact', limit: 50 } }, token)); await timed('home', () => rpc('read', { action: 'dashboard', args: {} }, token));
-  await timed('undo', () => rpc('undo', { id: asked.review_id }, token));
+  const [, , mail] = (await rpc('write', { ops: [{ op: 'create_segment', ref: 's', name: `Everyone ${tag}`, filter: { field: 'email', op: 'contains', value: `-${tag}@` } }, { op: 'create_template', name: `Hi ${tag}`, subject: 'Hi {{first_name}}', body: 'From {{company.name}}' }, { op: 'create_email', template: `Hi ${tag}`, segments: ['$s'] }], meta: {} }, token)).body.results;
+  assert.equal((await timed('preview an email to all', () => rpc('read', { action: 'email_preview', args: { id: mail.id } }, token))).total, 2000);
+  assert.equal((await timed('approve it', () => rpc('write', { ops: [{ op: 'approve_email', id: mail.id }], meta: {} }, token))).results[0].people, 2000);
+  await timed('undo the import', () => rpc('undo', { id: asked.review_id }, token));
   await rpc('manage', { action: 'revoke_bot', args: { id: bot.id } }, token);
 });
 await step('signing in on screen: password, scan, code, sign out, code again', async () => {

@@ -74,7 +74,7 @@ create table crm.contacts (
   email text, phone text,
   more_emails text[] not null default '{}', more_phones text[] not null default '{}',
   job_title text, address text, birthday date,
-  lifecycle_stage text, lead_status text, source text, recording_consent text,
+  lifecycle_stage text, lead_status text, source text, recording_consent text, no_group_email boolean,
   owner_id uuid references crm.owners(user_id),
   custom jsonb not null default '{}',
   created_by text not null default 'system',
@@ -198,7 +198,8 @@ insert into crm.fields (object, key, label, type, position, options, standard, r
   ('contact','birthday','Birthday','date',11,'[]',true,false),
   ('contact','source','Source','text',12,'[]',true,false),
   ('contact','recording_consent','Call recording consent','enum',13,'[{"value":"yes","label":"Agreed"},{"value":"no","label":"Refused"}]',true,false),
-  ('contact','owner_id','Owner','user',14,'[]',true,false),
+  ('contact','no_group_email','No group emails','boolean',14,'[]',true,false),
+  ('contact','owner_id','Owner','user',15,'[]',true,false),
   ('company','name','Name','text',1,'[]',true,false),
   ('company','domain','Domain','text',2,'[]',true,false),
   ('company','website','Website','url',3,'[]',true,false),
@@ -401,6 +402,39 @@ create table crm.handoffs (
   message text not null,
   created_at timestamptz not null default now(),
   done_at timestamptz, done_by text, reply text
+);
+
+-- ---------------------------------------------------------------- emails
+-- See 20261226220500_emails.sql. Texts may say {{first_name}}.
+create table crm.templates (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (btrim(name) <> ''),
+  subject text not null, body text not null,
+  created_by text not null default 'system',
+  created_at timestamptz not null default now(),
+  archived_at timestamptz
+);
+create unique index templates_name on crm.templates (lower(name)) where archived_at is null;
+create table crm.emails (
+  id uuid primary key default gen_random_uuid(),
+  subject text not null, preview_text text, body text not null,
+  sender_name text, reply_to text,
+  people uuid[] not null default '{}', segments uuid[] not null default '{}',
+  state text not null default 'draft' check (state in ('draft', 'ready')), -- ready: approved by the owner
+  approved_at timestamptz,
+  created_by text not null default 'system',
+  created_at timestamptz not null default now(),
+  archived_at timestamptz
+);
+-- Written when the owner approves: who gets it, and exactly what each of them gets.
+create table crm.email_people (
+  id uuid primary key default gen_random_uuid(),
+  email_id uuid not null references crm.emails(id),
+  contact_id uuid not null references crm.contacts(id),
+  address text not null, subject text not null, body text not null,
+  state text not null default 'waiting' check (state in ('waiting', 'sent', 'skipped')),
+  at timestamptz,
+  unique (email_id, contact_id)
 );
 
 -- ---------------------------------------------------------------- the owner's own screen setup

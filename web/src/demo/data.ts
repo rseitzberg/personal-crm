@@ -60,3 +60,10 @@ export const flows: Op[] = [
   { op: 'start_workflow', id: 'Welcome a new lead' },
 ];
 export const draft = { op: 'create_workflow', name: 'Check in after 60 quiet days', object: 'contact', trigger: { on: 'matches', filter: { and: [{ field: 'last_activity_at', op: 'older_than_days', value: 60 }] } }, again: true, steps: [{ do: 'task', title: 'Check in with {{first_name}}', task_type: 'call' }] };
+
+export const letters: Op[] = [
+  { op: 'create_template', name: 'First hello', subject: 'Good to meet you, {{first_name|there}}', body: 'Hi {{first_name|there}},\n\nThanks for getting in touch. When is a good time for a short call this week?\n\nBest,\nYour name' },
+  { op: 'create_template', name: 'Birthday', subject: 'Happy birthday, {{first_name}}!', body: 'Hi {{first_name}},\n\nHappy birthday! I hope you have a great day.\n\nYour name' },
+  { op: 'create_email', ref: 'e', subject: 'Winter check for {{company.name|your place}}', body: 'Hi {{first_name}},\n\nBefore the cold weeks start I would like to look over the heating at {{company.name|your place}}. Does next week suit you?\n\nBest,\nYour name', to: ['MAYA', 'LUIS'] },
+  { op: 'approve_email', id: '$e' }, { op: 'mark_sent', id: '$e', contact: 'LUIS', skip: true },
+];

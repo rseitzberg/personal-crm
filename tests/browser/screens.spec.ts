@@ -13,7 +13,7 @@ const toast = (page: Page, t: string) => expect(page.locator('.toasts')).toConta
 const openContact = async (page: Page, name: string) => { await go(page, '/contacts'); await page.getByRole('link', { name, exact: true }).click(); await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible(); };
 
 test('no screen is wider than the window', async ({ page }) => {
-  for (const h of ['/', '/contacts', '/companies', '/deals', '/deals?as=table', '/tasks', '/review', '/segments', '/workflows', '/import', '/more', '/settings/fields', '/settings/pipelines', '/settings/bots', '/settings/general']) {
+  for (const h of ['/', '/contacts', '/companies', '/deals', '/deals?as=table', '/tasks', '/review', '/segments', '/emails', '/emails/templates', '/workflows', '/import', '/more', '/settings/fields', '/settings/pipelines', '/settings/bots', '/settings/general']) {
     await go(page, h); await expect(page.locator('main h1')).toBeVisible(); await page.waitForTimeout(150);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), h).toBeLessThanOrEqual(0);
   }
@@ -157,4 +157,18 @@ test('things can be called something else', async ({ page }) => {
   await go(page, '/settings/general'); await page.getByLabel('deal, one of them').fill('Opportunity'); await page.getByLabel('deal, more than one').fill('Opportunities'); await page.getByRole('button', { name: 'Save names' }).click(); await toast(page, 'Saved');
   await go(page, '/deals'); await expect(page.getByRole('heading', { name: 'Opportunities', level: 1 })).toBeVisible(); await page.getByRole('button', { name: 'New opportunity' }).click(); await expect(page.getByRole('dialog')).toContainText('New opportunity'); await page.keyboard.press('Escape');
   await go(page, '/settings/general'); await page.getByRole('button', { name: 'Use the plain names' }).click(); await go(page, '/deals'); await expect(page.getByRole('heading', { name: 'Deals', level: 1 })).toBeVisible();
+});
+
+test('emails: from a template, preview, approve, mark as sent', async ({ page }) => {
+  await go(page, '/emails/templates'); await page.getByRole('button', { name: 'New template' }).click(); const d = page.getByRole('dialog');
+  await d.getByLabel('Name', { exact: true }).fill('Price list'); await d.getByLabel('Subject', { exact: true }).fill('Prices for '); await d.getByLabel('Add a field to the subject').selectOption('company.name'); await expect(d.getByLabel('Subject', { exact: true })).toHaveValue('Prices for {{company.name}}');
+  await d.getByLabel('Text', { exact: true }).fill('Hi {{first_name}}, here they are.'); await d.getByRole('button', { name: 'Save' }).click(); await toast(page, 'Template saved');
+  await go(page, '/contacts'); await page.getByRole('link', { name: 'Priya Lindqvist' }).first().click(); await page.getByRole('button', { name: 'Write email' }).click();
+  await d.getByLabel('Start from a template').selectOption({ label: 'Price list' }); await d.getByLabel('Find a contact').fill('ana'); await d.getByRole('button', { name: /Ana Whitcombe/ }).click();
+  await expect(d.getByRole('status')).toContainText('Goes to 1 contact'); await expect(d).toContainText('Prices for Northfield School District'); await expect(d).toContainText('1 left out');
+  expect(await d.evaluate((x) => x.scrollWidth - x.clientWidth)).toBeLessThanOrEqual(0); await d.getByRole('button', { name: 'Save draft' }).click(); await toast(page, 'Draft saved');
+  await expect(page.getByRole('heading', { name: /Prices for/ })).toContainText('Draft'); await page.getByRole('button', { name: 'Approve' }).click(); await expect(page.getByRole('heading', { name: /Prices for/ })).toContainText('Approved');
+  await expect(page.getByRole('link', { name: 'Open in mail app' })).toHaveAttribute('href', 'mailto:priya%40northfield.example?subject=Prices%20for%20Northfield%20School%20District&body=Hi%20Priya%2C%20here%20they%20are.');
+  await page.getByRole('button', { name: 'I sent it' }).click(); await expect(page.getByRole('heading', { name: /Prices for/ })).toContainText('Finished');
+  await page.getByRole('link', { name: 'Priya Lindqvist' }).click(); await expect(page.locator('.mid')).toContainText('Prices for Northfield School District');
 });

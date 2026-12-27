@@ -29,7 +29,7 @@ const builtIn = () => [...tablesSql.matchAll(/^\s*\('(contact|company|deal|task)
   .map(([, object, key, label, type, position, options, , ro]) => ({ id: uuid(), object, key, label: label.replaceAll("''", "'"), type, position: +position, options: JSON.parse(options), standard: true, read_only: ro === 'true', archived_at: null }));
 
 export function createEngine(ownerId: string) {
-  const db: Record<string, Map<string, Row>> = Object.fromEntries(['contacts', 'companies', 'deals', 'tasks', 'links', 'fields', 'pipelines', 'stages', 'activities', 'activity_links', 'views', 'bots', 'segments', 'segment_members', 'workflows'].map((t) => [t, new Map()]));
+  const db: Record<string, Map<string, Row>> = Object.fromEntries(['contacts', 'companies', 'deals', 'tasks', 'links', 'fields', 'pipelines', 'stages', 'activities', 'activity_links', 'views', 'bots', 'segments', 'segment_members', 'workflows', 'templates', 'emails', 'email_people'].map((t) => [t, new Map()]));
   const settings: Json = { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago', currency: 'USD', bulk_limit: 10, approval: { details: 'auto', notes: 'auto', tasks: 'auto', links: 'auto', structure: 'auto' }, names: {} };
   const changes: Json[] = [];
   let log: Touched[] | null = null, who = { kind: 'owner', name: 'You' }, seq = 0, quiet = false, importing = '', deciding = '';
@@ -245,6 +245,7 @@ export function createEngine(ownerId: string) {
       case 'import': return runImport(op);
       case 'create_segment': case 'update_segment': case 'archive_segment': case 'segment_add': case 'segment_remove': return segmentOp(op, ref);
       case 'create_workflow': case 'update_workflow': case 'start_workflow': case 'pause_workflow': case 'archive_workflow': return workflowOp(op, ref);
+      case 'create_template': case 'update_template': case 'archive_template': case 'create_email': case 'update_email': case 'approve_email': case 'mark_sent': case 'archive_email': return emailOp(op, ref);
       default: return fail(`unknown_op: ${op.op}`);
     }
   }
@@ -279,7 +280,7 @@ export function createEngine(ownerId: string) {
       s = put('segments', { ...s, name: op.name?.trim() ?? s.name, filter: op.filter ?? s.filter }); tryRules(s.object, { segment: s.id });
     }
     if (op.op === 'archive_segment') {
-      if ([...live('segments').filter((x) => x.id !== s.id).map((x) => x.filter), ...all('views').map((v) => v.definition), ...live('workflows')].some((x) => JSON.stringify(x ?? '').includes(s.id))) fail(`in_use: another segment, a saved view or a workflow uses "${s.name}"`);
+      if ([...live('segments').filter((x) => x.id !== s.id).map((x) => x.filter), ...all('views').map((v) => v.definition), ...live('workflows'), ...live('emails').filter((e) => e.state === 'draft')].some((x) => JSON.stringify(x ?? '').includes(s.id))) fail(`in_use: another segment, a saved view, a workflow or an email draft uses "${s.name}"`);
       put('segments', { ...s, archived_at: now() });
     }
     if (op.records) {
@@ -290,6 +291,57 @@ export function createEngine(ownerId: string) {
       }
     }
     return { segment: s.id, id: s.id, changed: n };
+  }
+
+  // ------------------------------------------------------------ emails: the same rules as 20261226220500_emails.sql
+  const tryEmail = (subject?: string | null, body?: string | null, preview?: string | null) => {
+    if (/[\r\n]/.test(subject ?? '')) fail('bad_value: a subject is one line');
+    if ((subject ?? '').length > 500 || (preview ?? '').length > 500 || (body ?? '').length > 50000) fail('bad_value: that text is too long');
+    for (const t of [subject, body, preview]) fill(t ?? undefined, 'contact');
+  };
+  function emailWho(given: string[], segs: string[]) {
+    const people = given.map((x) => liveId('contact', x)); // follows a merge
+    const one = people.length === 1 && !segs.length, taken = new Set<string>(), out: Json[] = [];
+    const who_ = live('contacts').filter((c) => people.includes(c.id) || segs.some((s) => passes('contact', c, { segment: s }))).sort((a, b) => +people.includes(b.id) - +people.includes(a.id));
+    for (const c of who_) {
+      const why = !c.email ? 'no_address' : c.no_group_email && !one ? 'opted_out' : taken.has(c.email) ? 'same_address' : null;
+      if (!why) taken.add(c.email); out.push({ contact_id: c.id, title: title('contact', c.id), address: c.email, why });
+    }
+    return out.sort((a, b) => (a.title.toLowerCase() < b.title.toLowerCase() ? -1 : 1));
+  }
+  function emailOp(op: Op, ref: (x: any) => any): Json {
+    const word = (v: any) => (v == null ? undefined : String(v).trim()), given = (o: Json) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+    const template = (x: any) => live('templates').find((t) => t.id === x || t.name.toLowerCase() === String(x).trim().toLowerCase()) ?? fail(`not_found: no template "${x}"`);
+    const named = (n: any, not?: string) => { if (!word(n)) fail('bad_value: it needs a name'); if (live('templates').some((x) => x.id !== not && x.name.toLowerCase() === word(n)!.toLowerCase())) fail('taken: there is already a template with that name'); return word(n)!; };
+    if (/_template$/.test(op.op)) {
+      if (op.op !== 'archive_template') tryEmail(op.subject, op.body);
+      if (op.op === 'create_template') { const t = put('templates', { id: uuid(), name: named(op.name), subject: word(op.subject) ?? '', body: op.body ?? '', created_by: who.name, created_at: now(), archived_at: null }); return { template: t.id, id: t.id }; }
+      const t = template(ref(op.id)); put('templates', op.op === 'archive_template' ? { ...t, archived_at: now() } : { ...t, ...given({ name: op.name != null ? named(op.name, t.id) : undefined, subject: word(op.subject), body: op.body ?? undefined }) }); return { template: t.id, id: t.id };
+    }
+    const people = op.to && [...new Set(op.to.map((x: any) => liveId('contact', ref(x))))], segments = op.segments && [...new Set(op.segments.map((x: any) => segment(ref(x)).id))] as string[] | undefined;
+    if (segments?.some((x: string) => db.segments.get(x)!.object !== 'contact')) fail('bad_value: an email goes to a segment of contacts');
+    if (word(op.reply_to) && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(word(op.reply_to)!)) fail('bad_value: reply_to must be an email address');
+    tryEmail(op.subject, op.body, op.preview_text);
+    if (op.op === 'create_email') {
+      const t = op.template != null ? template(ref(op.template)) : null;
+      const e = put('emails', { id: uuid(), subject: word(op.subject) ?? t?.subject ?? '', body: op.body ?? t?.body ?? '', preview_text: op.preview_text ?? null, sender_name: op.sender_name ?? null, reply_to: word(op.reply_to) || null, people: people ?? [], segments: segments ?? [], state: 'draft', approved_at: null, created_by: who.name, created_at: now(), archived_at: null });
+      return { email: e.id, id: e.id, state: 'draft' };
+    }
+    const e = live('emails').find((x) => x.id === ref(op.id)) ?? fail('not_found: no such email');
+    if (op.op === 'update_email') {
+      if (e.state !== 'draft') fail('locked: this email was approved. Undo the approval to change it');
+      if (who.kind !== 'owner' && changes.some((c) => c.id !== deciding && ['pending', 'failed'].includes(c.status) && c.ops.some((o: Op) => o.op === 'approve_email' && o.id === e.id))) fail('locked: the owner is deciding about this email. Withdraw that change first');
+      put('emails', { ...e, ...given({ subject: word(op.subject), body: op.body ?? undefined, preview_text: op.preview_text, sender_name: op.sender_name, reply_to: op.reply_to === undefined ? undefined : word(op.reply_to) || null, people, segments }) });
+    } else if (op.op === 'approve_email') {
+      if (e.state !== 'draft') fail('already_decided: this email was approved before'); if (!e.subject.trim() || !e.body.trim()) fail('bad_value: an email needs a subject and a text');
+      const w = emailWho(e.people, e.segments).filter((x) => !x.why); if (!w.length) fail('bad_value: nobody would get this email'); if (w.length > 2000) fail('too_many: at most 2000 people in one email');
+      for (const x of w) put('email_people', { id: uuid(), email_id: e.id, contact_id: x.contact_id, address: x.address, subject: fill(e.subject, 'contact', x.contact_id), body: fill(e.body, 'contact', x.contact_id), state: 'waiting', at: null });
+      put('emails', { ...e, state: 'ready', approved_at: now() }); return { email: e.id, id: e.id, state: 'ready', people: w.length };
+    } else if (op.op === 'mark_sent') {
+      const id = liveId('contact', ref(op.contact)), q = all('email_people').find((x) => x.email_id === e.id && x.state === 'waiting' && liveId('contact', x.contact_id) === id) ?? fail('not_found: that person is not waiting for this email');
+      put('email_people', { ...q, state: op.skip ? 'skipped' : 'sent', at: now() }); if (!op.skip) activity('email', q.subject, q.body, { direction: 'out', email_id: e.id }, [{ object: 'contact', id }]);
+    } else put('emails', { ...e, archived_at: now() });
+    return { email: e.id, id: e.id };
   }
 
   // ------------------------------------------------------------ workflows: the same steps as 20261226220400_workflows.sql
@@ -493,7 +545,7 @@ export function createEngine(ownerId: string) {
       return copy({ import_id: importing, segment_id: sid || undefined, ...s });
     } finally { importing = ''; }
   }
-  const classOf = (op: Op) => (op.op === 'import' ? 'details' : ['create', 'update', 'upsert'].includes(op.op) ? (op.object === 'task' ? 'tasks' : 'details') : op.op === 'log' ? 'notes' : op.op === 'complete_task' ? 'tasks' : /^(un)?link$/.test(op.op) ? 'links' : op.op === 'merge' ? 'merge' : op.op === 'start_workflow' ? 'automation' : /^archive|^retract/.test(op.op) ? 'delete' : op.op === 'restore' ? 'details' : 'structure');
+  const classOf = (op: Op) => (op.op === 'import' ? 'details' : ['create', 'update', 'upsert'].includes(op.op) ? (op.object === 'task' ? 'tasks' : 'details') : op.op === 'log' ? 'notes' : op.op === 'complete_task' ? 'tasks' : /^(un)?link$/.test(op.op) ? 'links' : op.op === 'merge' ? 'merge' : op.op === 'start_workflow' ? 'automation' : op.op === 'approve_email' ? 'send' : op.op === 'mark_sent' ? 'notes' : /^archive|^retract/.test(op.op) ? 'delete' : op.op === 'restore' ? 'details' : 'structure');
   const takeBack = (rows: Touched[]) => { for (const r of [...rows].reverse()) if (r.before) db[r.tbl].set(r.id, r.before); else db[r.tbl].delete(r.id); };
   /** Runs all steps or none, and says which rows they touched. */
   function run(ops: Op[], keep = true): { results: Json[]; rows: Touched[] } {
@@ -509,7 +561,7 @@ export function createEngine(ownerId: string) {
     }
   }
   const summary = (c: Json) => ({ review_id: c.id, status: c.status === 'applied' ? 'approved' : c.status, waits_for: c.waits_for, reason: c.note, results: c.results });
-  const shown = (rows: Touched[]) => rows.filter((r) => r.tbl !== 'activity_links' && (r.tbl !== 'activities' || AUTHORED.includes(r.after?.kind)));
+  const shown = (rows: Touched[]) => rows.filter((r) => !['activity_links', 'email_people'].includes(r.tbl) && (r.tbl !== 'activities' || AUTHORED.includes(r.after?.kind)));
   function submit(ops: Op[], meta: Json = {}, bot?: Row, flow?: string) {
     who = bot ? { kind: 'bot', name: bot.name } : flow ? { kind: 'system', name: flow } : { kind: 'owner', name: 'You' };
     const waits = new Set<string>(); if (bot) for (const op of ops) { const k = classOf(op); if (settings.approval[k] !== 'auto') waits.add(k); }
@@ -545,7 +597,8 @@ export function createEngine(ownerId: string) {
         const cur = db[r.tbl].get(r.id);
         if (r.tbl === 'activities') { if (cur && AUTHORED.includes(cur.kind)) put('activities', { ...cur, retracted_at: r.before ? r.before.retracted_at : now() }); continue; }
         if (r.tbl === 'activity_links') { if (!(c.touched as Touched[]).some((x) => x.tbl === 'activities' && x.id === r.after?.activity_id)) drop(r.tbl, r.id); continue; }
-        if (r.tbl === 'links' || r.tbl === 'segment_members') { quiet = true; if (!r.before) drop(r.tbl, r.id); else put(r.tbl, r.before); quiet = false; continue; }
+        if (r.tbl === 'email_people' && !r.before && cur && cur.state !== 'waiting') fail('changed_since: some of these emails were already sent');
+        if (['links', 'segment_members'].includes(r.tbl) || (r.tbl === 'email_people' && !r.before)) { quiet = true; if (!r.before) drop(r.tbl, r.id); else put(r.tbl, r.before); quiet = false; continue; }
         if (!cur) continue;
         if (!r.before) {
           if (later.has(r.id) && soft) { left++; continue; }
@@ -632,6 +685,17 @@ export function createEngine(ownerId: string) {
       const mine = runs.filter((r) => r.workflow_id === w.id), n = (s: string) => mine.filter((r) => r.state === s).length;
       return { ...w, counts: { running: n('running'), done: n('done'), failed: n('failed') }, runs: p.id ? mine.slice(-50).reverse().map((r) => ({ id: r.id, record: brief(w.object, r.record_id), state: r.state, started_at: r.started_at, due_at: r.state === 'running' ? r.due_at : null, log: r.log })) : null };
     }),
+    templates: (p) => live('templates').filter((t) => !p.id || t.id === p.id).sort((a, b) => (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1)),
+    emails: (p) => live('emails').filter((e) => !p.id || e.id === p.id).reverse().map(({ people, segments, ...e }) => {
+      const q = all('email_people').filter((x) => x.email_id === e.id), n = (s: string) => q.filter((x) => x.state === s).length;
+      return { ...e, to: people.map((x: string) => ({ id: x, title: title('contact', x) })), segments: segments.map((x: string) => ({ id: x, name: db.segments.get(x)?.name })), counts: { waiting: n('waiting'), sent: n('sent'), skipped: n('skipped') },
+        people: p.id ? q.map((x): Json => ({ ...x, title: title('contact', x.contact_id) })).sort((a, b) => +(a.state !== 'waiting') - +(b.state !== 'waiting') || ((a.at ?? '') > (b.at ?? '') ? -1 : 1)).slice(0, 100) : null };
+    }),
+    email_preview: (p) => {
+      const e = p.id ? live('emails').find((x) => x.id === p.id) ?? fail('not_found: no such email') : null, subj = p.subject ?? e?.subject ?? '', body = p.body ?? e?.body ?? ''; tryEmail(subj, body);
+      const w = emailWho(p.to?.map((x: string) => liveId('contact', x)) ?? e?.people ?? [], p.segments?.map((x: string) => segment(x).id) ?? e?.segments ?? []), ok = w.filter((x) => !x.why), out_ = w.filter((x) => x.why), off = p.offset ?? 0;
+      return { total: ok.length, left_out: out_.slice(0, 50).map(({ address: _, ...x }) => x), left_out_total: out_.length, people: ok.slice(off, off + (p.limit ?? 5)).map(({ why: _, ...x }) => ({ ...x, subject: fill(subj, 'contact', x.contact_id), body: fill(body, 'contact', x.contact_id) })) };
+    },
     workflow_estimate: (p) => { tryRules(p.object, p.trigger?.filter); return list({ object: p.object, filter: p.trigger?.filter, limit: 10 }); },
     imports: () => changes.filter((c) => c.ops[0]?.op === 'import' && ['applied', 'undone'].includes(c.status)).reverse().map((c) => ({ id: c.results[0].import_id, name: c.results[0].name, created_at: c.created_at, by: c.by, by_kind: c.by_kind, change_id: c.id, status: c.status, summary: c.results[0] })),
     record: (p) => {
@@ -670,7 +734,7 @@ export function createEngine(ownerId: string) {
         const on = all('activity_links').find((l) => l.activity_id === r.id), o = objOf(r.tbl) ?? on?.object, id = objOf(r.tbl) ? r.id : on?.object_id;
         return [r.id, { object: o, id, title: title(o, id), did: r.tbl === 'activities' ? r.after!.kind : r.before ? 'changed' : 'added', text: r.after?.body ?? undefined }];
       })).values()];
-      return { total: n.length, items: n.slice(0, p.limit ?? 20).map(({ touched: t, ops: o, results, ...c }) => ({ ...c, ...(o[0]?.op === 'import' && { import: results[0] }), titles: (t as Touched[]).map((x) => x.after?.label ?? x.after?.name).filter((x) => x && !told({ touched: t }).length), count: told({ touched: t }).length, told: told({ touched: t }).slice(0, 6) })),
+      return { total: n.length, items: n.slice(0, p.limit ?? 20).map(({ touched: t, ops: o, results, ...c }) => ({ ...c, ...(o[0]?.op === 'import' && { import: results[0] }), titles: (t as Touched[]).map((x) => x.after?.label ?? x.after?.name ?? (x.tbl === 'emails' && x.after?.subject)).filter((x) => x && !told({ touched: t }).length), count: told({ touched: t }).length, told: told({ touched: t }).slice(0, 6) })),
         stopped: live('bots').filter((b) => b.paused_at && !b.revoked_at).map((b) => ({ id: b.id, name: b.name, why: b.paused_why, at: b.paused_at, change: changes.findLast((c) => c.bot_id === b.id && c.status === 'pending' && c.guard)?.id })), workflows: live('workflows').filter((w) => w.why).map(({ id, name, why }) => ({ id, name, why })) };
     },
     bots: () => all('bots').map(({ key: _, ...b }) => b),

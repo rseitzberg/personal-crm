@@ -70,7 +70,7 @@ function PipelineBox({ p }: { p: { id: string; name: string; stages: Stage[] } }
   );
 }
 
-const CLASSES = [['details', 'Details of records'], ['notes', 'Notes, calls, emails and meetings'], ['tasks', 'Tasks'], ['links', 'Links between records'], ['structure', 'New fields, pipelines, stages, segments and workflow drafts']];
+const CLASSES = [['details', 'Details of records'], ['notes', 'Notes, calls, emails and meetings'], ['tasks', 'Tasks'], ['links', 'Links between records'], ['structure', 'New fields, pipelines, stages, segments, workflow drafts and email drafts']];
 function Bots() {
   const { data } = useRead<Json[]>('bots'), { attempt, schema } = useApp(), [name, setName] = useState(''), [readOnly, setRO] = useState(false), [key, setKey] = useState<{ name: string; key: string } | null>(null), [copied, setCopied] = useState(false);
   return (

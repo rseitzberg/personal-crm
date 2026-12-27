@@ -13,6 +13,7 @@ Updated 2026-12-26. The full plan with later phases lives in the owner's plan do
 - The database can be shared with the owner's other apps. Everything here lives in the schemas `crm` and `crm_api`, owned by the role `crm_migrator`, which can reach nothing else. `scripts/apply.sh` applies our migrations and keeps its own list.
 - It must work on the owner's iPhone in Lockdown Mode, which turns off many browser features. No web push then: reminders need another route.
 - Its address is a subdomain of the owner's own, on Cloudflare Workers like Quorumplane's app. Steps: [HOSTING.md](HOSTING.md). It can show the made-up version before the database is chosen.
+- One set of code, two copies: a demo with made-up data, and the owner's real CRM. Changes reach the demo when they are merged. The real one changes only by a release the owner makes. See [HOSTING.md](HOSTING.md).
 - All the functions come first. The design pass (names, layout, what goes where) comes after the owner has used it.
 - It is for personal and business relationships alike. What a deal, contact, company or task is called can be changed in Settings; tables and the bot connection keep the plain names, so renaming breaks nothing.
 
@@ -22,18 +23,20 @@ Updated 2026-12-26. The full plan with later phases lives in the owner's plan do
 - **Deleting is archiving.** It can be undone. An id that was merged away leads to the record it became.
 - **An import takes at most 2,000 rows.** It is one change, so it can be checked, approved and undone as one, and it must finish in the 30 seconds a shared database allows.
 - **A bot can prepare a workflow, not start it.** Starting one is a standing permission, so it always waits for the owner.
+- **The CRM sends no email yet.** Approving an email fixes who gets it and the exact text for each person. It opens in the owner's mail app, and a tap puts it on the timeline. Emails are plain text for now.
+- **"No group emails" is a field on a contact.** It keeps someone out of emails to more than one person, not out of an email to just them.
 - **Waiting steps need someone there.** They run while the CRM is open or when a bot connects, until hosting brings a timer.
 - **Events are asked for, not pushed.** Webhooks come with hosting.
 
 ## Done
 
-Spec sections 2 to 5, workflows (section 7, except sending and webhooks), and the bot connection from section 1: records, custom fields, links with a primary, permanent timeline, tables with filters and saved views, record pages, tasks, deals board, dashboard with reports, import from CSV with column matching and a check before saving, segments (fixed and self-updating), review with edit, approve, reject and undo, settings, sign-in with a second step, news on Home about everything bots saved (look, undo, send back), a guard that stops a bot stuck in a loop, workflows with triggers, waits, branches and hand-offs to a bot, and changeable names.
+Spec sections 2 to 5, workflows (section 7, except sending and webhooks), and the bot connection from section 1: records, custom fields, links with a primary, permanent timeline, tables with filters and saved views, record pages, tasks, deals board, dashboard with reports, import from CSV with column matching and a check before saving, segments (fixed and self-updating), review with edit, approve, reject and undo, settings, sign-in with a second step, news on Home about everything bots saved (look, undo, send back), a guard that stops a bot stuck in a loop, workflows with triggers, waits, branches and hand-offs to a bot, changeable names, and email templates and drafts (section 6) to one person or many, with a preview for each person and the owner's approval. The owner sends them from their own mail app.
 
 ## Next
 
 1. Hosting, backups and restore, then a read-only Google Contacts copy, then sync both ways. **Needs the owner:** which hosting, any cost, and a Google Cloud project once there is an address.
-2. Email templates and drafts to one person or a segment, with a preview and approval. Nothing is sent until the owner has chosen a sending service.
-3. Meetings and booking pages, then email and calendar sync, sequences and tracking.
+2. Meetings and booking pages.
+3. Sending email from the CRM, scheduled sending, sequences and tracking, then email and calendar sync. **Needs the owner:** which sending service, and its cost.
 4. A timer for waiting workflow steps, and webhooks. Both come with hosting.
 5. More people: invitations, roles, teams.
 

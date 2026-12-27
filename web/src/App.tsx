@@ -1,8 +1,9 @@
-import { Building2, CheckSquare, Ellipsis, FileUp, Handshake, Home as HomeIcon, Inbox, Layers, PanelLeft, Search, Settings as Gear, Users, Workflow as Flow } from 'lucide-react';
+import { Building2, CheckSquare, Ellipsis, FileUp, Handshake, Home as HomeIcon, Inbox, Layers, Mail, PanelLeft, Search, Settings as Gear, Users, Workflow as Flow } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { type Json, type Obj, type Session, api, explain, manage, tick } from './api';
 import { MANY, OBJ, PLURAL, callThem, low, type Schema, go, hrefOf, useDebounced, useRead, useRoute, useStored } from './lib';
 import { Deals } from './pages/Deals';
+import { Emails } from './pages/Emails';
 import { Home } from './pages/Home';
 import { Import } from './pages/Import';
 import { RecordPage } from './pages/Record';
@@ -24,9 +25,9 @@ export function App() {
   return <Shell />;
 }
 
-const NAV = [['', 'Home', HomeIcon], ['contacts', 'Contacts', Users], ['companies', 'Companies', Building2], ['deals', 'Deals', Handshake], ['tasks', 'Tasks', CheckSquare], ['review', 'Review', Inbox], ['segments', 'Segments', Layers], ['workflows', 'Workflows', Flow], ['import', 'Import', FileUp], ['settings', 'Settings', Gear]] as const;
+const NAV = [['', 'Home', HomeIcon], ['contacts', 'Contacts', Users], ['companies', 'Companies', Building2], ['deals', 'Deals', Handshake], ['tasks', 'Tasks', CheckSquare], ['review', 'Review', Inbox], ['segments', 'Segments', Layers], ['emails', 'Emails', Mail], ['workflows', 'Workflows', Flow], ['import', 'Import', FileUp], ['settings', 'Settings', Gear]] as const;
 // a phone has room for five and the rest behind More
-const REST = ['companies', 'segments', 'workflows', 'import', 'settings'];
+const REST = ['companies', 'segments', 'emails', 'workflows', 'import', 'settings'];
 
 function Shell() {
   const { data: schema, error } = useRead<Schema>('schema'), { data: waiting } = useRead<Json[]>('changes', { status: 'open', limit: 100 }), { data: views } = useRead<Json[]>('views');
@@ -54,7 +55,7 @@ function Shell() {
         <div className="body">
           <div className="top"><GlobalSearch />{api().demo && <span className="demo">Made-up data. A reload starts over.</span>}</div>
           <main>
-            {page === '' ? <Home /> : page === 'tasks' ? <Tasks query={query} /> : page === 'review' ? <Review id={id} /> : page === 'settings' ? <Settings tab={id} /> : page === 'segments' ? <Segments /> : page === 'import' ? <Import /> : page === 'workflows' ? <Workflows key={id} id={id} />
+            {page === '' ? <Home /> : page === 'tasks' ? <Tasks query={query} /> : page === 'review' ? <Review id={id} /> : page === 'settings' ? <Settings tab={id} /> : page === 'segments' ? <Segments /> : page === 'import' ? <Import /> : page === 'emails' ? <Emails key={id} id={id} /> : page === 'workflows' ? <Workflows key={id} id={id} />
               : page === 'more' ? <><h1>More</h1><ul className="menu">{nav.filter(([p]) => REST.includes(p)).map(([p, label, Icon]) => <li key={p}><a href={`#/${p}`}><Icon size={20} aria-hidden /> {label}</a></li>)}{pinned.map((v) => <li key={v.id}><a href={viewHref(v)}>{v.name}</a></li>)}</ul></>
               : obj && id ? <RecordPage key={id} object={obj} id={id} /> : page === 'deals' && query.get('as') !== 'table' && !query.get('view') && !query.get('segment') ? <Deals />
               : obj ? <TablePage key={page + query.toString()} object={obj} query={query} views={(views ?? []).filter((v) => v.object === obj)} /> : <Problem text="There is no such page." />}
