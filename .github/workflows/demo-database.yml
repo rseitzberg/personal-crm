@@ -23,13 +23,14 @@ jobs:
     environment: demo
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env:
-      CRM_DEMO_DB: ${{ secrets.CRM_DEMO_DB }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22 }
       - name: Migrations, owner and made-up data
+        env:
+          CRM_DEMO_DB: ${{ secrets.CRM_DEMO_DB }}
         run: |
           if [ -z "$CRM_DEMO_DB" ]; then echo "::notice::The secret CRM_DEMO_DB is not saved in the environment demo yet, so the demo database was not touched."; exit 0; fi
           scripts/demo-db.sh

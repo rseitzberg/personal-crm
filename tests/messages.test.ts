@@ -40,3 +40,11 @@ describe.each(sides)('%s', (_, start) => {
     expect(got).toEqual(['m4', 'm3', 'm2', 'm1', 'm5']);
   });
 });
+
+test('a bot can log a text and a social media message, and they count as being in touch', async () => {
+  const crm = await freshCrm(), ada = await crm.make('contact', { first_name: 'Ada', keep_in_touch_days: 7 }), { key } = await crm.manage('add_bot', { name: 'Scout' }), on = [{ object: 'contact', id: ada }], due = async () => (await crm.read('dashboard')).touch.due.length;
+  await crm.write([{ op: 'log', kind: 'call', text: 'Long ago', at: new Date(Date.now() - 40 * 864e5).toISOString(), on }]); expect(await due()).toBe(1);
+  const r = await crm.bot(key, 'submit', { reason: 'x', ops: [{ op: 'log', kind: 'text', text: 'On my way', on }, { op: 'log', kind: 'social', network: 'WhatsApp', text: 'See you there', on }] });
+  expect(r.status).toBe('approved'); expect(await due()).toBe(0);
+  expect((await crm.read('news')).items[0].told.map((t: any) => t.did)).toEqual(['text', 'social']);
+});

@@ -1,0 +1,11 @@
+# Once a month, one pull request per kind. Security fixes come sooner, when "Dependabot security updates" is on in the settings.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: monthly }
+    groups: { npm: { patterns: ['*'] } }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups: { actions: { patterns: ['*'] } }
