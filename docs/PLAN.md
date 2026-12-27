@@ -15,6 +15,7 @@ Updated 2026-12-27. The full plan with later phases lives in the owner's plan do
 - It must work in browsers with strict security settings, which turn off many features. No web push then: reminders need another route.
 - The demo is on GitHub Pages. The owner's own copy gets a subdomain of theirs, on Cloudflare Workers like Quorumplane's app, and shows the made-up version until it is ready. Steps: [HOSTING.md](HOSTING.md).
 - One set of code, two copies: a demo with made-up data, and the owner's real CRM. Changes reach the demo when they are merged. The real one changes only by a release the owner makes. See [HOSTING.md](HOSTING.md).
+- **Signing in: a password, then a security key with its PIN**, checked by our own function, the way Quorumplane does it (2026-12-27). It replaces the authenticator app. The CRM has its own accounts, so its keys are added in the CRM, also when Quorumplane already knows them. The open demo has no sign-in. See [SIGN-IN.md](SIGN-IN.md).
 - All the functions come first. The design pass (names, layout, what goes where) comes after the owner has used it.
 - It is for personal and business relationships alike. What a deal, contact, company or task is called can be changed in Settings; tables and the bot connection keep the plain names, so renaming breaks nothing.
 
@@ -34,14 +35,15 @@ Updated 2026-12-27. The full plan with later phases lives in the owner's plan do
 
 ## Done
 
-Spec sections 2 to 5, workflows (section 7, except sending and webhooks), and the bot connection from section 1: records, custom fields, links with a primary, permanent timeline, tables with filters and saved views, record pages, tasks, deals board, dashboard with reports, import from CSV with column matching and a check before saving, segments (fixed and self-updating), review with edit, approve, reject and undo, settings, sign-in with a second step, news on Home about everything bots saved (look, undo, send back), a guard that stops a bot stuck in a loop, workflows with triggers, waits, branches and hand-offs to a bot, changeable names, and email templates and drafts (section 6) to one person or many, with a preview for each person and the owner's approval. The owner sends them from their own mail app. Meetings and booking pages work too (also section 6, except calendar sync and reminders). For the personal side: how people are related, birthdays, and how often to be in touch, shown on Home.
+Spec sections 2 to 5, workflows (section 7, except sending and webhooks), and the bot connection from section 1: records, custom fields, links with a primary, permanent timeline, tables with filters and saved views, record pages, tasks, deals board, dashboard with reports, import from CSV with column matching and a check before saving, segments (fixed and self-updating), review with edit, approve, reject and undo, settings, sign-in with a password and security keys (tested with virtual keys, not yet on a hosted project), news on Home about everything bots saved (look, undo, send back), a guard that stops a bot stuck in a loop, workflows with triggers, waits, branches and hand-offs to a bot, changeable names, and email templates and drafts (section 6) to one person or many, with a preview for each person and the owner's approval. The owner sends them from their own mail app. Meetings and booking pages work too (also section 6, except calendar sync and reminders). For the personal side: how people are related, birthdays, and how often to be in touch, shown on Home.
 
 ## Next
 
 1. Hosting, backups and restore, then a read-only Google Contacts copy, then sync both ways. **Needs the owner:** which hosting, any cost, and a Google Cloud project once there is an address.
 2. Sending email from the CRM, scheduled sending, sequences and tracking, then email and calendar sync. **Needs the owner:** which sending service, and its cost.
 3. A timer for waiting workflow steps, and webhooks. Both come with hosting.
-4. More people: invitations, roles, teams.
+4. A message to the owner when a key is added or removed or the emergency key is used. Until the CRM can send, Settings, Security lists it.
+5. More people: invitations, roles, teams.
 
 **To think about, from the owner:** what else a CRM for both personal and business life needs. Built so far: changeable names, birthdays, how people are related, and "keep in touch every so often". Still open: a second pipeline or another word for deals that are not sales, and other dates that matter.
 

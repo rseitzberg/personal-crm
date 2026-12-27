@@ -2,16 +2,17 @@ import { useState } from 'react';
 import { type Json, type Obj, api, manage } from '../api';
 import { type Field, PLURAL, low, MANY, NAME, type Names, type Stage, day, useRead, when } from '../lib';
 import { Empty, FieldRow, Panel, useApp } from '../ui';
+import { Security } from './Security';
 
 const TYPES = [['text', 'Text'], ['longtext', 'Long text'], ['number', 'Number'], ['currency', 'Money'], ['date', 'Date'], ['enum', 'Dropdown'], ['boolean', 'Yes or no'], ['email', 'Email'], ['phone', 'Phone'], ['url', 'Web address']];
-const TABS = [['fields', 'Fields'], ['pipelines', 'Pipelines'], ['bots', 'Bots'], ['general', 'General']];
+const TABS = [['fields', 'Fields'], ['pipelines', 'Pipelines'], ['bots', 'Bots'], ['general', 'General'], ['security', 'Security']];
 
 export function Settings({ tab = 'fields' }: { tab?: string }) {
   return (
     <>
       <header className="page"><h1>Settings</h1>{!api().demo && <button onClick={async () => { await api().signOut!(); location.reload(); }}>Sign out</button>}</header>
-      <nav className="tabs" aria-label="Settings">{TABS.map(([k, n]) => <a key={k} className="button" href={`#/settings/${k}`} aria-current={k === tab ? 'page' : undefined}>{n}</a>)}</nav>
-      {tab === 'pipelines' ? <Pipelines /> : tab === 'bots' ? <Bots /> : tab === 'general' ? <><General /><Names key={JSON.stringify(MANY)} /></> : <Fields />}
+      <nav className="tabs" aria-label="Settings">{TABS.filter(([k]) => k !== 'security' || !api().demo).map(([k, n]) => <a key={k} className="button" href={`#/settings/${k}`} aria-current={k === tab ? 'page' : undefined}>{n}</a>)}</nav>
+      {tab === 'pipelines' ? <Pipelines /> : tab === 'bots' ? <Bots /> : tab === 'general' ? <><General /><Names key={JSON.stringify(MANY)} /></> : tab === 'security' && !api().demo ? <Security /> : <Fields />}
     </>
   );
 }

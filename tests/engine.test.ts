@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'vitest';
-import { freshCrm, OWNER } from './db';
+import { freshCrm, OWNER, SESSION } from './db';
 
 let crm: Awaited<ReturnType<typeof freshCrm>>;
 beforeEach(async () => { crm = await freshCrm(); }, 60_000);
@@ -8,10 +8,10 @@ const kinds = async (object: string, id: string) => (await crm.read('timeline', 
 describe('who gets in', () => {
   test('only the owner, with the second step, reads or writes', async () => {
     await expect(crm.read('dashboard', {}, {})).rejects.toThrow('not_owner');
-    await expect(crm.read('dashboard', {}, { sub: '00000000-0000-4000-8000-000000000002', aal: 'aal2' })).rejects.toThrow('not_owner');
-    await expect(crm.read('dashboard', {}, { sub: OWNER, aal: 'aal1' })).rejects.toThrow('not_owner');
+    await expect(crm.read('dashboard', {}, { sub: '00000000-0000-4000-8000-000000000002', session_id: SESSION })).rejects.toThrow('not_owner');
+    await expect(crm.read('dashboard', {}, { sub: OWNER, session_id: '00000000-0000-4000-8000-0000000000ab', aal: 'aal2' })).rejects.toThrow('not_owner');
     // a bot signed in through OAuth carries the owner's id
-    await expect(crm.read('dashboard', {}, { sub: OWNER, aal: 'aal2', client_id: 'x' })).rejects.toThrow('not_owner');
+    await expect(crm.read('dashboard', {}, { ...crm.me, client_id: 'x' })).rejects.toThrow('not_owner');
     expect((await crm.read('dashboard')).counts.contacts).toBe(0);
   });
 
