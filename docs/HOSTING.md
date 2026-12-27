@@ -1,6 +1,6 @@
 # Hosting Quorumplane CRM
 
-The site is files only, served by Cloudflare Workers from this repository, the same way as the owner's Quorumplane app. Cloudflare rebuilds it whenever `main` changes. One build variable, `CRM_SITE`, says what it shows:
+The site is files only. The demo goes to this repository's GitHub Pages address, `https://<account>.github.io/personal-crm/`. The owner's own copy goes to their own address on Cloudflare Workers, the same way as their Quorumplane app. One build variable, `CRM_SITE`, says what it shows:
 
 | `CRM_SITE` | The address shows |
 |---|---|
@@ -38,15 +38,22 @@ Needs `main` to hold this file. In the [Cloudflare dashboard](https://dash.cloud
 |---|---|---|
 | Data | Made-up only | The owner's contacts |
 | Database | Quorumplane's free demo project | Its own private project. Paid, so the owner decides when |
-| Address | Its own, such as `crm-demo.` and the domain | `crm.` and the domain |
+| Address | GitHub Pages, `https://<account>.github.io/personal-crm/` | `crm.` and the domain |
 | Changes when | Something is merged to `main` | The owner approves a release |
 
 **The order matters.** `crm.` shows the demo today and follows `main`. Before it is connected to a real database:
 
-1. Give the demo its own Worker and address, following `main`.
+1. Have the demo on GitHub Pages, following `main` (below).
 2. Turn off automatic builds from `main` for the Worker behind `crm.`.
 3. Make a release publish it instead: a workflow whose job names the environment `personal`, so it waits for the owner's approval on GitHub. It then applies the migrations, deploys the bot function and publishes the site, in that order.
 4. Merge something small and check that `crm.` did not change.
+
+## The demo site on GitHub Pages
+
+Once, by the owner: Settings, Pages, Source: **GitHub Actions**. The workflow **Demo site** then publishes the made-up version after every merge that changes the app. While Pages is off it does nothing.
+
+- GitHub Pages can't send headers, so `scripts/build-site.mjs` puts the content security policy and "do not index" in the page. Two protections are missing there: other sites can show the page in a frame, and there is no `Permissions-Policy`. That is fine for made-up data, and one more reason to keep the real copy off it.
+- All of an account's GitHub Pages share one origin, and so one browser storage. Everything the CRM stores starts with `crm.`, its sign-in included, so that it does not get in the way of another app there.
 
 ## GitHub environments
 
@@ -56,6 +63,7 @@ Settings, Environments. Each holds the secrets of one copy, so the demo's job ca
 |---|---|---|---|
 | `demo` | the **Demo database** workflow, after a merge to `main` | none | `CRM_DEMO_DB` |
 | `personal` | the release of the real CRM, not built yet | the owner, as required reviewer | none yet |
+| `github-pages` | the **Demo site** workflow. GitHub makes it | none | none |
 
 On GitHub's free plan these need a public repository. Make `personal` with its reviewer **before** any workflow names it: GitHub creates a missing environment by itself, without any approval. Save the real copy's secrets only there, never as repository secrets, which every job on every branch can read.
 
@@ -70,7 +78,7 @@ Once, by the owner:
 3. **GitHub**, this repository, Settings, Environments, `demo` (make it if it is not there), **Add environment secret**: save that line as `CRM_DEMO_DB`.
 4. Run the workflow **Demo database**. It applies the migrations, makes that user the owner and fills in made-up data. From then on it runs by itself when a merge to `main` has new migrations.
 5. Only after that has passed, **Supabase**, API settings, Exposed schemas: **add** `crm_api` and keep everything that is there. (Before the schema exists, this stops the API of the whole project.)
-6. **Cloudflare**: a second Worker from this repository, like the first, with the name `crm-demo`, the build variable `CRM_SITE` set to `https://tjyhrwoqlwvnmgggckqd.supabase.co` and that project's publishable key with a space between them, and the deploy command `npx wrangler deploy --env demo`. Then its own address under Domains & Routes.
+6. The version on this database asks for a sign-in, so it does not replace the open one: the **Demo site** workflow gets a second build with this project's address and publishable key, under its own path. Not built yet.
 
 Bots cannot connect to this copy yet: that needs the edge function `crm`, which only someone with rights to the whole project can deploy.
 
