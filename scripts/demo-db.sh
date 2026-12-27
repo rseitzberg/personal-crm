@@ -10,14 +10,15 @@ if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::add-mask::$password"; echo "::add-
 
 # GitHub's machines need the shared pooler (IPv4). Its host cannot be worked out from the project, so look for it.
 find_host() {
-  local region i host
+  local region i host said='' why
   for region in us-east-1 us-east-2 us-west-1 us-west-2 ca-central-1 sa-east-1 eu-west-1 eu-west-2 eu-west-3 eu-central-1 eu-central-2 eu-north-1 ap-south-1 ap-southeast-1 ap-southeast-2 ap-northeast-1 ap-northeast-2; do
     for i in 0 1 2; do
       host="aws-$i-$region.pooler.supabase.com"
-      if PGPASSWORD=$password PGCONNECT_TIMEOUT=8 psql "host=$host port=5432 user=crm_migrator.$project dbname=postgres sslmode=require" -XAtqc 'select 1' > /dev/null 2>&1; then echo "$host"; return; fi
+      if why=$(PGPASSWORD=$password PGCONNECT_TIMEOUT=8 psql "host=$host port=5432 user=crm_migrator.$project dbname=postgres sslmode=require" -XAtqc 'select 1' 2>&1); then echo "$host"; return; fi
+      said+="$region $i: ${why##*FATAL: }"$'\n'
     done
   done
-  echo "no pooler host let us in: was the secret saved after the last run of supabase/demo-setup.sql?" >&2; return 1
+  echo "no pooler host let us in: was the secret saved after the last run of supabase/demo-setup.sql? They said:" >&2; echo "$said" >&2; return 1
 }
 if [ -n "${DEMO_HOST:-}" ]; then # tests: a local database
   export DATABASE_URL="postgresql://crm_migrator:$password@$DEMO_HOST/postgres"

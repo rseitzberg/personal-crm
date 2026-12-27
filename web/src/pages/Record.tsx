@@ -41,6 +41,7 @@ export function RecordPage({ object, id }: { object: Obj; id: string }) {
         <div className="mid"><Timeline object={object} id={rid} /></div>
         <aside className="right">
           {ENDS.filter((o) => o !== object).map((o) => <Linked key={o} object={o} from={{ object, id: rid }} links={data.links.filter((l: Json) => l.object === o)} />)}
+          {object === 'contact' && <Relations id={rid} title={r.title_} list={data.relations} />}
           {data.segments.length > 0 && <section><h2>Segments</h2><p>{data.segments.map((s: Json, i: number) => <span key={s.id}>{i > 0 && ', '}<a href={`#/${PLURAL[object]}?segment=${s.id}`}>{s.name}</a></span>)}</p></section>}
           <section><h2>Open tasks</h2><ul className="tasks">{data.open_tasks.map((t: Json) => <TaskRow key={t.id} t={t} />)}</ul>{!data.open_tasks.length && <Empty>None.</Empty>}</section>
         </aside>
@@ -87,6 +88,24 @@ function Linked({ object: o, from, links }: { object: Obj; from: { object: Obj; 
       {!links.length && !adding && <Empty>None linked.</Empty>}
       {links.length > 0 && <a href={`#/${word}?as=table&linked=${from.object}&id=${from.id}`}>View all in a table</a>}
       {making && <CreatePanel object={o} start={o === 'deal' ? { pipeline_id: schema.pipelines[0]?.id, ...making } : making} linkTo={from} onClose={() => { setMaking(null); setAdding(false); }} />}
+    </section>
+  );
+}
+
+/** Family, friends, neighbours: how this person is related to others in the CRM. */
+function Relations({ id, title, list }: { id: string; title: string; list: Json[] }) {
+  const { save } = useApp(), [adding, setAdding] = useState(false), [who, setWho] = useState<{ id: string; title: string } | null>(null), [what, setWhat] = useState('');
+  return (
+    <section>
+      <h2>Related people <button className="link" onClick={() => setAdding(!adding)}>{adding ? 'Close' : 'Add'}</button></h2>
+      {adding && <form onSubmit={async (e) => { e.preventDefault(); if (who && (await save([{ op: 'relate', contact: id, other: who.id, what }], 'Saved'))) { setAdding(false); setWho(null); setWhat(''); } }}>
+        <RecordPicker object="contact" value={who?.id} title={who?.title} autoFocus onPick={setWho} />
+        <FieldRow field={{ label: `${who?.title ?? 'They'} ${who ? 'is' : 'are'} ${title}'s` }}>{(i) => <><input id={i} required maxLength={60} list="relations" placeholder="Sister, friend, landlord" value={what} onChange={(e) => setWhat(e.target.value)} />
+          <datalist id="relations">{['Partner', 'Spouse', 'Mother', 'Father', 'Son', 'Daughter', 'Brother', 'Sister', 'Friend', 'Neighbor', 'Colleague', 'Manager'].map((x) => <option key={x} value={x} />)}</datalist></>}</FieldRow>
+        <button className="main" disabled={!who || who.id === id}>Save</button></form>}
+      <ul className="cards">{list.map((x) => <li key={x.id}><div><a href={hrefOf('contact', x.id)}>{x.title}</a><small>{x.is}</small></div>
+        <button className="icon" aria-label={`Remove relation with ${x.title}`} title="Remove" onClick={() => void save([{ op: 'unrelate', contact: id, other: x.id }], 'Removed')}><X size={16} /></button></li>)}</ul>
+      {!list.length && !adding && <Empty>None yet.</Empty>}
     </section>
   );
 }
