@@ -1,0 +1,56 @@
+name: Demo site
+
+# Puts the CRM with made-up data on this repository's GitHub Pages address after a merge. Public, and nothing in it is private.
+# The real CRM is never published here.
+
+on:
+  push:
+    branches: [main]
+    paths: ['web/**', scripts/build-site.mjs, package-lock.json, .github/workflows/demo-site.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-site
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish the demo site
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - name: Is GitHub Pages turned on?
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .has_pages)" = true ]; then echo "on=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::GitHub Pages is off, so nothing was published. Turn it on in Settings, Pages, with GitHub Actions as the source."; fi
+      - if: steps.pages.outputs.on
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - if: steps.pages.outputs.on
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22, cache: npm }
+      - if: steps.pages.outputs.on
+        run: npm ci && npm run build:site
+        env:
+          CRM_SITE: demo
+      - if: steps.pages.outputs.on
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+      - if: steps.pages.outputs.on
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        with: { path: dist-site }
+      - if: steps.pages.outputs.on
+        id: publish
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

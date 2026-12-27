@@ -13,7 +13,7 @@ Updated 2026-12-27. The full plan with later phases lives in the owner's plan do
 - The guard's limits (3 repeats, 4 near-identical, 10 edits of one record, 20 refusals) are our choice; the owner gave none.
 - The database can be shared with the owner's other apps. Everything here lives in the schemas `crm` and `crm_api`, owned by the role `crm_migrator`, which can reach nothing else. `scripts/apply.sh` applies our migrations and keeps its own list.
 - It must work in browsers with strict security settings, which turn off many features. No web push then: reminders need another route.
-- Its address is a subdomain of the owner's own, on Cloudflare Workers like Quorumplane's app. Steps: [HOSTING.md](HOSTING.md). It can show the made-up version before the database is chosen.
+- The demo is on GitHub Pages. The owner's own copy gets a subdomain of theirs, on Cloudflare Workers like Quorumplane's app, and shows the made-up version until it is ready. Steps: [HOSTING.md](HOSTING.md).
 - One set of code, two copies: a demo with made-up data, and the owner's real CRM. Changes reach the demo when they are merged. The real one changes only by a release the owner makes. See [HOSTING.md](HOSTING.md).
 - All the functions come first. The design pass (names, layout, what goes where) comes after the owner has used it.
 - It is for personal and business relationships alike. What a deal, contact, company or task is called can be changed in Settings; tables and the bot connection keep the plain names, so renaming breaks nothing.

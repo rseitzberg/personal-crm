@@ -4,7 +4,8 @@ import type { Backend } from './api';
 export function supabaseBackend(): Backend {
   const url = import.meta.env.VITE_SUPABASE_URL, key = import.meta.env.VITE_SUPABASE_KEY;
   if (!url || !key) throw new Error('This copy has no database yet. Set VITE_SUPABASE_URL and VITE_SUPABASE_KEY.');
-  const sb = createClient(url, key);
+  // its own name in the browser's storage: another app at the same address may use the same Supabase project
+  const sb = createClient(url, key, { auth: { storageKey: 'crm.auth' } });
   const must = <T>({ data, error }: { data: T; error: { message: string } | null }) => { if (error) throw new Error(error.message); return data as NonNullable<T>; };
   return {
     demo: false,
