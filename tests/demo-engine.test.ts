@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import { createEngine } from '../web/src/demo/engine';
 import { OWNER, freshCrm } from './db';
 
+process.env.TZ = 'America/Chicago'; // the demo uses the browser's time zone, the database its setting
 type Call = (fn: string, args: object) => Promise<any>;
 const pick = (s: any) => ({ ...s, import_id: undefined, segment_id: undefined, name: undefined });
 
@@ -87,6 +88,24 @@ async function mail(call: Call) {
 test('emails work as they do in the database', async () => {
   const crm = await freshCrm(), demo = createEngine(OWNER), real: Call = async (fn, a: any) => (fn === 'read' ? crm.read(a.action, a.args) : fn === 'undo' ? crm.undo(a.id) : crm.write(a.ops, a.meta));
   expect(await mail(async (fn, a) => demo.call(fn, a))).toEqual(await mail(real));
+}, 60_000);
+
+async function booked(call: Call) {
+  const seen: any[] = [], write = (ops: object[]) => call('write', { ops, meta: {} }), read = (action: string, args: object = {}) => call('read', { action, args }), book = (action: string, args: object = {}) => call('book', { slug: 'intro', action, args });
+  const no = (p: Promise<any>) => p.then(() => 'let in', (e: Error) => e.message.replace(/^step \d+: /, '').split(':')[0]), hours = [1, 2, 3, 4, 5, 6, 7].map((day) => ({ day, from: '09:00', to: '11:10' }));
+  const id = (await write([{ op: 'create_booking_page', name: 'Intro', slug: ' Intro ', hours, notice_hours: 30, days_ahead: 20, gap: 10, place: 'Here' }])).results[0].id, page = async () => (await read('booking_pages')).map((b: any) => ({ ...b, id: 0, created_at: 0, created_by: 0 }));
+  seen.push(await page(), await no(book('page'))); await write([{ op: 'open_booking_page', id }]); const p = await book('page'), late = await book('page', { from: p.last_day }); seen.push(p, late);
+  const who = { name: ' Rae  de Wit', email: 'RAE@x.example', phone: '312 555 0101', note: 'Roof' }; seen.push(await book('book', { ...who, at: p.times[1] }), (await book('page')).times, await no(book('book', { ...who, at: p.times[1] })));
+  await book('book', { name: 'Other', email: 'rae@x.example', at: p.times[8] }); await book('book', { ...who, at: p.times[12] }); seen.push(await no(book('book', { ...who, at: p.times[16] })));
+  seen.push((await read('list', { object: 'task', sort: [{ field: 'due_at' }] })).rows.map((t: any) => [t.title, t.task_type, t.due_at, t.minutes, t.place, t.description, t.source_agent, t.links_.contact?.title]), (await read('list', { object: 'contact' })).rows.map((c: any) => [c.first_name, c.last_name, c.email, c.phone, c.source]));
+  for (const bad of [{ name: '' }, { name: '$who' }, { email: 'x' }, { phone: '<b>' }]) seen.push(await no(book('book', { ...who, email: 'n@x.example', at: p.times[16], ...bad })));
+  for (const bad of [{ hours: [] }, { hours: [{ day: 8, from: '09:00', to: '10:00' }] }, { hours: [{ day: 1, from: '10:00', to: '09:00' }] }, { minutes: 0 }, { slug: 'a b' }, { nope: 1 }]) seen.push(await no(write([{ op: 'update_booking_page', id, ...bad }])));
+  seen.push(await no(write([{ op: 'create_booking_page', name: 'x', slug: 'INTRO', hours }]))); await write([{ op: 'close_booking_page', id: 'intro' }]); seen.push(await no(book('page')), await page());
+  return JSON.parse(JSON.stringify(seen), (k, v) => (typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v) ? new Date(v).toISOString() : v));
+}
+test('booking pages offer the same times and make the same meetings', async () => {
+  const crm = await freshCrm(), demo = createEngine(OWNER), real: Call = async (fn, a: any) => (fn === 'read' ? crm.read(a.action, a.args) : fn === 'book' ? crm.as('anon', {}, 'select crm_api.book($1, $2, $3) r', [a.slug, a.action, a.args]) : crm.write(a.ops, a.meta));
+  expect(await booked(async (fn, a) => demo.call(fn, a))).toEqual(await booked(real));
 }, 60_000);
 
 test('the demo takes 2000 rows without freezing the page for long', () => {

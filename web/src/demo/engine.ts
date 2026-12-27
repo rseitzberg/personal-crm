@@ -380,6 +380,8 @@ export function createEngine(ownerId: string) {
     if (!name || name.length > 100 || name.startsWith('$')) fail('bad_value: enter your name'); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) fail('bad_value: enter your email address');
     if (ph && !/^[0-9+() .x-]{1,40}$/.test(ph)) fail('bad_value: enter a phone number, or leave it empty'); if (note && note.length > 1000) fail('bad_value: keep the note under 1,000 letters');
     const at = new Date(a.at); if (Number.isNaN(+at) || !freeTimes(b, localDay(at), 1).includes(at.toISOString())) fail('taken: that time is no longer free. Pick another one');
+    if (changes.filter((c) => c.by?.startsWith('Booking page: ') && Date.now() - +new Date(c.created_at) < 36e5).length >= 20
+      || live('tasks').filter((t) => t.source_agent?.startsWith('Booking page: ') && t.status === 'pending' && t.due_at > now() && live('contacts').some((c) => c.id === t.contact_id && c.email === em)).length >= 3) fail('busy: no more bookings can be made right now. Try again later');
     const known = live('contacts').find((c) => c.email === em) ?? live('contacts').find((c) => c.more_emails?.includes(em)), [first_, ...rest] = name.split(' ');
     submit([...(known ? [] : [{ op: 'create', object: 'contact', ref: 'who', values: copy({ first_name: first_, last_name: rest.join(' ') || undefined, email: em, phone: ph ?? undefined, source: 'Booking page' }) }]),
       { op: 'create', object: 'task', values: { title: `${b.name} with ${name}`, task_type: 'meeting', due_at: at.toISOString(), minutes: b.minutes, place: b.place, contact_id: known?.id ?? '$who', description: [`Booked by ${name}`, em, ph, note].filter(Boolean).join('\n') } }], { reason: `Booked on the page "${b.name}"` }, undefined, by);
@@ -727,7 +729,7 @@ export function createEngine(ownerId: string) {
       const mine = runs.filter((r) => r.workflow_id === w.id), n = (s: string) => mine.filter((r) => r.state === s).length;
       return { ...w, counts: { running: n('running'), done: n('done'), failed: n('failed') }, runs: p.id ? mine.slice(-50).reverse().map((r) => ({ id: r.id, record: brief(w.object, r.record_id), state: r.state, started_at: r.started_at, due_at: r.state === 'running' ? r.due_at : null, log: r.log })) : null };
     }),
-    booking_pages: (p) => live('booking_pages').filter((b) => !p.id || b.id === p.id).sort((a, b) => (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1)).map((b) => ({ ...b, booked: changes.filter((c) => c.by === `Booking page: ${b.name}` && c.status === 'applied').length })),
+    booking_pages: (p) => live('booking_pages').filter((b) => !p.id || b.id === p.id).sort((a, b) => (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1)).map(({ archived_at: _, ...b }) => ({ ...b, booked: changes.filter((c) => c.by === `Booking page: ${b.name}` && c.status === 'applied').length })),
     free_times: (p) => freeTimes(findPage(p.id), p.from, Math.min(p.days ?? 14, 31)),
     templates: (p) => live('templates').filter((t) => !p.id || t.id === p.id).sort((a, b) => (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1)),
     emails: (p) => live('emails').filter((e) => !p.id || e.id === p.id).reverse().map(({ people, segments, ...e }) => {

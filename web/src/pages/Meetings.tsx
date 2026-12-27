@@ -39,7 +39,7 @@ function BookingPages() {
       <Problem text={error} />
       <ul className="changes">{data?.map((b) => (
         <li key={b.id} className="change"><p><b>{b.name}</b><span className="tag">{b.state === 'open' ? 'Open to the public' : 'Closed'}</span></p>
-          <p><small>{b.minutes} minutes, {b.booked} booked. <a href={pageUrl(b.slug)} target="_blank" rel="noreferrer">{pageUrl(b.slug).replace(/^https?:\/\//, '')}</a></small></p>
+          <p><small>{b.minutes} minutes, {b.booked} booked. <a href={pageUrl(b.slug)} target={import.meta.env.VITE_DEMO ? undefined : '_blank'} rel="noreferrer">{pageUrl(b.slug).replace(/^https?:\/\//, '')}</a></small></p>
           <div className="actions">{b.state === 'open' ? <button onClick={() => void save([{ op: 'close_booking_page', id: b.id }], 'Closed. Nobody can book here now.')}>Close</button> : <button className="main" onClick={() => void save([{ op: 'open_booking_page', id: b.id }], 'Open. Anyone with the address can book.')}>Open to the public</button>}
             <button onClick={() => void attempt(navigator.clipboard.writeText(pageUrl(b.slug)), 'Copied')}>Copy address</button><button aria-label={`Edit ${b.name}`} onClick={() => setEdit(b)}>Edit</button><button aria-label={`Archive ${b.name}`} onClick={() => void save([{ op: 'archive_booking_page', id: b.id }], 'Archived')}>Archive</button></div></li>))}</ul>
       {data && !data.length && <Empty>No booking pages yet.</Empty>}

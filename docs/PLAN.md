@@ -25,20 +25,22 @@ Updated 2026-12-26. The full plan with later phases lives in the owner's plan do
 - **A bot can prepare a workflow, not start it.** Starting one is a standing permission, so it always waits for the owner.
 - **The CRM sends no email yet.** Approving an email fixes who gets it and the exact text for each person. It opens in the owner's mail app, and a tap puts it on the timeline. Emails are plain text for now.
 - **"No group emails" is a field on a contact.** It keeps someone out of emails to more than one person, not out of an email to just them.
+- **A meeting is a task of the type meeting**, with a length and a place. So it shows in Tasks, on the timeline and to bots without a second system. A booking page checks for clashes with meetings in the CRM only, until there is calendar sync. "Add to Google Calendar" opens a filled-in event for the owner or the visitor to save.
+- **A booking page is the one thing the public can reach.** Only the owner opens one. It shows free times, never what fills the others. A visitor changes nothing about someone already in the CRM, and there is a limit of 20 bookings an hour and 3 coming up for one email address.
+- **No confirmation or reminder emails for bookings** until the CRM can send.
 - **Waiting steps need someone there.** They run while the CRM is open or when a bot connects, until hosting brings a timer.
 - **Events are asked for, not pushed.** Webhooks come with hosting.
 
 ## Done
 
-Spec sections 2 to 5, workflows (section 7, except sending and webhooks), and the bot connection from section 1: records, custom fields, links with a primary, permanent timeline, tables with filters and saved views, record pages, tasks, deals board, dashboard with reports, import from CSV with column matching and a check before saving, segments (fixed and self-updating), review with edit, approve, reject and undo, settings, sign-in with a second step, news on Home about everything bots saved (look, undo, send back), a guard that stops a bot stuck in a loop, workflows with triggers, waits, branches and hand-offs to a bot, changeable names, and email templates and drafts (section 6) to one person or many, with a preview for each person and the owner's approval. The owner sends them from their own mail app.
+Spec sections 2 to 5, workflows (section 7, except sending and webhooks), and the bot connection from section 1: records, custom fields, links with a primary, permanent timeline, tables with filters and saved views, record pages, tasks, deals board, dashboard with reports, import from CSV with column matching and a check before saving, segments (fixed and self-updating), review with edit, approve, reject and undo, settings, sign-in with a second step, news on Home about everything bots saved (look, undo, send back), a guard that stops a bot stuck in a loop, workflows with triggers, waits, branches and hand-offs to a bot, changeable names, and email templates and drafts (section 6) to one person or many, with a preview for each person and the owner's approval. The owner sends them from their own mail app. Meetings and booking pages work too (also section 6, except calendar sync and reminders).
 
 ## Next
 
 1. Hosting, backups and restore, then a read-only Google Contacts copy, then sync both ways. **Needs the owner:** which hosting, any cost, and a Google Cloud project once there is an address.
-2. Meetings and booking pages.
-3. Sending email from the CRM, scheduled sending, sequences and tracking, then email and calendar sync. **Needs the owner:** which sending service, and its cost.
-4. A timer for waiting workflow steps, and webhooks. Both come with hosting.
-5. More people: invitations, roles, teams.
+2. Sending email from the CRM, scheduled sending, sequences and tracking, then email and calendar sync. **Needs the owner:** which sending service, and its cost.
+3. A timer for waiting workflow steps, and webhooks. Both come with hosting.
+4. More people: invitations, roles, teams.
 
 **To think about, from the owner:** what else a CRM for both personal and business life needs. For example: a second pipeline or another word for deals that are not sales, dates that matter (birthdays), how someone is related, and a "keep in touch every so often" reminder.
 

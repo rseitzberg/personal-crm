@@ -3,7 +3,7 @@
 - Read `docs/PLAN.md` first. Decisions there replace `docs/SPEC.md` where they differ.
 - Made-up people only, in code, tests and screenshots: `.example` addresses and 555-01xx numbers. Never put a real contact, a key or a password in this repository.
 - Every change to data goes through `crm.submit` as a list of operations. That is what gives us the log, undo and approvals. Do not write to a table from anywhere else.
-- Only `crm_api` is exposed. Nothing goes in `public`, and nothing is attached to `auth.users`, so another app can share the database.
+- Only `crm_api` is exposed. Of its calls, only `book` answers people who are not signed in; keep it that way. Nothing goes in `public`, and nothing is attached to `auth.users`, so another app can share the database.
 - Bots never get a tool that approves, undoes or changes settings.
 - It must work on an iPhone in Lockdown Mode: no WebAssembly, IndexedDB, FileReader, service workers, web push or the rest of the list in `tests/lockdown.mjs`. The browser tests take them away.
 - The demo's `web/src/demo/engine.ts` imitates the database in plain JavaScript. When the engine changes, change it too.
