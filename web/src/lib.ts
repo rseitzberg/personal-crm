@@ -59,6 +59,11 @@ export const when = (s?: string | null) => {
     : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(d.getFullYear() !== now.getFullYear() && { year: 'numeric' }) });
   return `${word}, ${t}`;
 };
+/** A link that opens Google Calendar with the meeting filled in. Nothing is shared until the person saves it there. */
+export const toCalendar = (t: Json) => {
+  const at = (ms: number) => new Date(ms).toISOString().replace(/[-:]|\.\d+/g, ''), start = Date.parse(t.due_at);
+  return `https://calendar.google.com/calendar/render?${new URLSearchParams({ action: 'TEMPLATE', text: t.title, dates: `${at(start)}/${at(start + (t.minutes ?? 30) * 6e4)}`, ...(t.place && { location: t.place }) })}`;
+};
 export const toLocalInput = (s?: string | null) => { if (!s) return ''; const d = new Date(s); return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16); };
 
 export function show(f: Field, v: any, schema: Schema, row?: Json): string {

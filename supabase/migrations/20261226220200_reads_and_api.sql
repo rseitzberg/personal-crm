@@ -354,6 +354,8 @@ begin
     when 'imports' then return crm.r_imports(p);
     when 'workflows' then return crm.r_workflows(p);
     when 'templates' then return crm.r_templates(p);
+    when 'booking_pages' then return crm.r_booking_pages(p);
+    when 'free_times' then return crm.r_free_times(p);
     when 'emails' then return crm.r_emails(p);
     when 'email_preview' then return crm.r_email_preview(p);
     when 'workflow_estimate' then return crm.r_list(jsonb_build_object('object', p -> 'object', 'filter', p -> 'trigger' -> 'filter', 'limit', 10));

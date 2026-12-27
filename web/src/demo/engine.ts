@@ -29,7 +29,7 @@ const builtIn = () => [...tablesSql.matchAll(/^\s*\('(contact|company|deal|task)
   .map(([, object, key, label, type, position, options, , ro]) => ({ id: uuid(), object, key, label: label.replaceAll("''", "'"), type, position: +position, options: JSON.parse(options), standard: true, read_only: ro === 'true', archived_at: null }));
 
 export function createEngine(ownerId: string) {
-  const db: Record<string, Map<string, Row>> = Object.fromEntries(['contacts', 'companies', 'deals', 'tasks', 'links', 'fields', 'pipelines', 'stages', 'activities', 'activity_links', 'views', 'bots', 'segments', 'segment_members', 'workflows', 'templates', 'emails', 'email_people'].map((t) => [t, new Map()]));
+  const db: Record<string, Map<string, Row>> = Object.fromEntries(['contacts', 'companies', 'deals', 'tasks', 'links', 'fields', 'pipelines', 'stages', 'activities', 'activity_links', 'views', 'bots', 'segments', 'segment_members', 'workflows', 'templates', 'emails', 'email_people', 'booking_pages'].map((t) => [t, new Map()]));
   const settings: Json = { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago', currency: 'USD', bulk_limit: 10, approval: { details: 'auto', notes: 'auto', tasks: 'auto', links: 'auto', structure: 'auto' }, names: {} };
   const changes: Json[] = [];
   let log: Touched[] | null = null, who = { kind: 'owner', name: 'You' }, seq = 0, quiet = false, importing = '', deciding = '';
@@ -246,6 +246,7 @@ export function createEngine(ownerId: string) {
       case 'create_segment': case 'update_segment': case 'archive_segment': case 'segment_add': case 'segment_remove': return segmentOp(op, ref);
       case 'create_workflow': case 'update_workflow': case 'start_workflow': case 'pause_workflow': case 'archive_workflow': return workflowOp(op, ref);
       case 'create_template': case 'update_template': case 'archive_template': case 'create_email': case 'update_email': case 'approve_email': case 'mark_sent': case 'archive_email': return emailOp(op, ref);
+      case 'create_booking_page': case 'update_booking_page': case 'open_booking_page': case 'close_booking_page': case 'archive_booking_page': return pageOp(op, ref);
       default: return fail(`unknown_op: ${op.op}`);
     }
   }
@@ -342,6 +343,47 @@ export function createEngine(ownerId: string) {
       put('email_people', { ...q, state: op.skip ? 'skipped' : 'sent', at: now() }); if (!op.skip) activity('email', q.subject, q.body, { direction: 'out', email_id: e.id }, [{ object: 'contact', id }]);
     } else put('emails', { ...e, archived_at: now() });
     return { email: e.id, id: e.id };
+  }
+
+  // ------------------------------------------------------------ booking pages: the same rules as 20261226220600_meetings.sql
+  const findPage = (x: any) => live('booking_pages').find((b) => b.id === x || b.slug === String(x).trim().toLowerCase()) ?? fail(`not_found: no booking page "${x}"`);
+  const PAGE = ['name', 'slug', 'minutes', 'hours', 'notice_hours', 'days_ahead', 'gap', 'place', 'intro'];
+  function pageOp(op: Op, ref: (x: any) => any): Json {
+    const { op: what, id, ref: _, ...vals } = op as Json; if (Object.keys(vals).some((k) => !PAGE.includes(k))) fail('unknown_field: a booking page has name, slug, minutes, hours, notice_hours, days_ahead, gap, place and intro');
+    if (vals.slug) vals.slug = vals.slug.trim().toLowerCase(); if (vals.name) vals.name = vals.name.trim();
+    const old = what === 'create_booking_page' ? { id: uuid(), minutes: 30, hours: [], notice_hours: 4, days_ahead: 30, gap: 0, place: null, intro: null, state: 'closed', created_by: who.name, created_at: now(), archived_at: null } as Json : findPage(ref(id));
+    if (what === 'update_booking_page' && who.kind !== 'owner' && (old.state === 'open' || changes.some((c) => c.id !== deciding && ['pending', 'failed'].includes(c.status) && c.ops.some((o: Op) => o.op === 'open_booking_page' && [old.id, old.slug].includes(String(o.id).trim().toLowerCase()))))) fail('locked: this page is open, or the owner is deciding whether to open it. Close it or withdraw that change first');
+    const b = { ...old, ...(/^(create|update)/.test(what) && vals), ...(what === 'open_booking_page' && { state: 'open' }), ...(/^(close|archive)/.test(what) && { state: 'closed' }), ...(what === 'archive_booking_page' && { archived_at: now() }) } as Row;
+    const whole = (k: string, min: number, max: number) => Number.isInteger(b[k]) && b[k] >= min && b[k] <= max;
+    if (!b.name || b.name.length > 100 || !/^[a-z0-9][a-z0-9-]{1,48}$/.test(b.slug ?? '') || !whole('minutes', 5, 480) || !whole('notice_hours', 0, 720) || !whole('days_ahead', 1, 365) || !whole('gap', 0, 240)) fail('bad_value: check the name, the address and the numbers');
+    if (!Array.isArray(b.hours) || !b.hours.length || b.hours.length > 30) fail('bad_value: hours must be a list like [{"day":1,"from":"09:00","to":"17:00"}], where 1 is Monday');
+    for (const h of b.hours) if (!/^[1-7]$/.test(String(h.day)) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(h.from ?? '') || !/^(([01]\d|2[0-3]):[0-5]\d|24:00)$/.test(h.to ?? '') || h.from >= h.to) fail('bad_value: hours need a day from 1 (Monday) to 7, and times such as "from":"09:00","to":"17:00"');
+    if (live('booking_pages').some((x) => x.id !== b.id && x.slug === b.slug)) fail('taken: another booking page has that address');
+    put('booking_pages', b); return { booking_page: b.id, id: b.id, state: b.state };
+  }
+  function freeTimes(b: Json, from?: string, days = 14): string[] {
+    const out = new Set<number>(), first = from && from > today() ? from : today(), min = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+    const busy = live('tasks').filter((t) => t.task_type === 'meeting' && t.status !== 'completed' && t.due_at).map((t) => [+new Date(t.due_at) - b.gap * 6e4, +new Date(t.due_at) + ((t.minutes ?? 30) + b.gap) * 6e4]);
+    for (let i = 0; i < days; i++) {
+      const d = new Date(`${first}T00:00:00`); d.setDate(d.getDate() + i); if (localDay(d) > today(b.days_ahead)) break;
+      for (const h of b.hours.filter((x: Json) => Number(x.day) === (d.getDay() || 7))) for (let m = min(h.from); m + b.minutes <= min(h.to); m += b.minutes) {
+        const at = +new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, m);
+        if (at >= Date.now() + b.notice_hours * 36e5 && !busy.some(([s, e]) => s < at + b.minutes * 6e4 && e > at)) out.add(at);
+      }
+    }
+    return [...out].sort((x, y) => x - y).map((x) => new Date(x).toISOString());
+  }
+  function book(slug: string, action: string, a: Json): Json {
+    const b = live('booking_pages').find((x) => x.slug === slug.toLowerCase() && x.state === 'open') ?? fail('not_found: this booking page is closed');
+    if (action === 'page') return { name: b.name, intro: b.intro, minutes: b.minutes, last_day: today(b.days_ahead), today: today(), times: freeTimes(b, a.from, 14) };
+    const name = (a.name ?? '').trim().replace(/\s+/g, ' '), em = (a.email ?? '').trim().toLowerCase(), ph = a.phone?.trim() || null, note = a.note?.trim() || null, by = `Booking page: ${b.name}`;
+    if (!name || name.length > 100 || name.startsWith('$')) fail('bad_value: enter your name'); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) fail('bad_value: enter your email address');
+    if (ph && !/^[0-9+() .x-]{1,40}$/.test(ph)) fail('bad_value: enter a phone number, or leave it empty'); if (note && note.length > 1000) fail('bad_value: keep the note under 1,000 letters');
+    const at = new Date(a.at); if (Number.isNaN(+at) || !freeTimes(b, localDay(at), 1).includes(at.toISOString())) fail('taken: that time is no longer free. Pick another one');
+    const known = live('contacts').find((c) => c.email === em) ?? live('contacts').find((c) => c.more_emails?.includes(em)), [first_, ...rest] = name.split(' ');
+    submit([...(known ? [] : [{ op: 'create', object: 'contact', ref: 'who', values: copy({ first_name: first_, last_name: rest.join(' ') || undefined, email: em, phone: ph ?? undefined, source: 'Booking page' }) }]),
+      { op: 'create', object: 'task', values: { title: `${b.name} with ${name}`, task_type: 'meeting', due_at: at.toISOString(), minutes: b.minutes, place: b.place, contact_id: known?.id ?? '$who', description: [`Booked by ${name}`, em, ph, note].filter(Boolean).join('\n') } }], { reason: `Booked on the page "${b.name}"` }, undefined, by);
+    return { ok: true, at: at.toISOString(), minutes: b.minutes, name: b.name, place: b.place };
   }
 
   // ------------------------------------------------------------ workflows: the same steps as 20261226220400_workflows.sql
@@ -545,7 +587,7 @@ export function createEngine(ownerId: string) {
       return copy({ import_id: importing, segment_id: sid || undefined, ...s });
     } finally { importing = ''; }
   }
-  const classOf = (op: Op) => (op.op === 'import' ? 'details' : ['create', 'update', 'upsert'].includes(op.op) ? (op.object === 'task' ? 'tasks' : 'details') : op.op === 'log' ? 'notes' : op.op === 'complete_task' ? 'tasks' : /^(un)?link$/.test(op.op) ? 'links' : op.op === 'merge' ? 'merge' : op.op === 'start_workflow' ? 'automation' : op.op === 'approve_email' ? 'send' : op.op === 'mark_sent' ? 'notes' : /^archive|^retract/.test(op.op) ? 'delete' : op.op === 'restore' ? 'details' : 'structure');
+  const classOf = (op: Op) => (op.op === 'import' ? 'details' : ['create', 'update', 'upsert'].includes(op.op) ? (op.object === 'task' ? 'tasks' : 'details') : op.op === 'log' ? 'notes' : op.op === 'complete_task' ? 'tasks' : /^(un)?link$/.test(op.op) ? 'links' : op.op === 'merge' ? 'merge' : op.op === 'start_workflow' ? 'automation' : op.op === 'approve_email' ? 'send' : op.op === 'open_booking_page' ? 'public' : op.op === 'mark_sent' ? 'notes' : /^archive|^retract/.test(op.op) ? 'delete' : op.op === 'restore' ? 'details' : 'structure');
   const takeBack = (rows: Touched[]) => { for (const r of [...rows].reverse()) if (r.before) db[r.tbl].set(r.id, r.before); else db[r.tbl].delete(r.id); };
   /** Runs all steps or none, and says which rows they touched. */
   function run(ops: Op[], keep = true): { results: Json[]; rows: Touched[] } {
@@ -685,6 +727,8 @@ export function createEngine(ownerId: string) {
       const mine = runs.filter((r) => r.workflow_id === w.id), n = (s: string) => mine.filter((r) => r.state === s).length;
       return { ...w, counts: { running: n('running'), done: n('done'), failed: n('failed') }, runs: p.id ? mine.slice(-50).reverse().map((r) => ({ id: r.id, record: brief(w.object, r.record_id), state: r.state, started_at: r.started_at, due_at: r.state === 'running' ? r.due_at : null, log: r.log })) : null };
     }),
+    booking_pages: (p) => live('booking_pages').filter((b) => !p.id || b.id === p.id).sort((a, b) => (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1)).map((b) => ({ ...b, booked: changes.filter((c) => c.by === `Booking page: ${b.name}` && c.status === 'applied').length })),
+    free_times: (p) => freeTimes(findPage(p.id), p.from, Math.min(p.days ?? 14, 31)),
     templates: (p) => live('templates').filter((t) => !p.id || t.id === p.id).sort((a, b) => (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1)),
     emails: (p) => live('emails').filter((e) => !p.id || e.id === p.id).reverse().map(({ people, segments, ...e }) => {
       const q = all('email_people').filter((x) => x.email_id === e.id), n = (s: string) => q.filter((x) => x.state === s).length;
@@ -765,7 +809,7 @@ export function createEngine(ownerId: string) {
     /** The owner's calls. Answers are copies, as they would be over the network. */
     call(fn: string, a: Json): any {
       const pick = (m: Record<string, (p: Json) => any>) => (m[a.action] ?? fail(`unknown_action: ${a.action}`))(copy(a.args ?? {}));
-      return copy(fn === 'read' ? pick(reads) : fn === 'manage' ? pick(manages) : fn === 'write' ? submit(a.ops, a.meta ?? {}) : fn === 'tick' ? tick() : fn === 'decide' ? decide(a.id, a.approve, a.note, a.ops) : undo(a.id));
+      return copy(fn === 'read' ? pick(reads) : fn === 'manage' ? pick(manages) : fn === 'write' ? submit(a.ops, a.meta ?? {}) : fn === 'tick' ? tick() : fn === 'book' ? book(a.slug, a.action, a.args ?? {}) : fn === 'decide' ? decide(a.id, a.approve, a.note, a.ops) : undo(a.id));
     },
     /** A change sent with a bot's key. */
     bot(key: string, ops: Op[], meta: Json) {

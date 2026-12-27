@@ -1,7 +1,7 @@
 import { Calendar, CheckSquare, Mail, Phone } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Json } from '../api';
-import { go, hrefOf, useRead, when } from '../lib';
+import { go, hrefOf, toCalendar, useRead, when } from '../lib';
 import { By, CreatePanel, Empty, FieldRow, Input, Panel, Problem, outgoing, useApp } from '../ui';
 
 const ICON: Record<string, any> = { call: Phone, email: Mail, meeting: Calendar, todo: CheckSquare };
@@ -15,6 +15,8 @@ const VIEWS: Record<string, [string, Json]> = {
   done: ['Completed', { field: 'status', value: 'completed' }],
 };
 
+const Place = ({ at }: { at: string }) => (/^https?:\/\//.test(at) ? <a href={at} target="_blank" rel="noreferrer noopener">Join</a> : <>{at}</>);
+
 export function TaskRow({ t }: { t: Json }) {
   const { save } = useApp(), Icon = ICON[t.task_type] ?? CheckSquare, done = t.status === 'completed', late = !done && t.due_at && new Date(t.due_at) < new Date();
   const on = ['contact', 'company', 'deal'].map((k) => t.links_[k]).filter(Boolean) as Json[];
@@ -24,7 +26,7 @@ export function TaskRow({ t }: { t: Json }) {
         onChange={() => void save([done ? { op: 'update', object: 'task', id: t.id, values: { status: 'pending' } } : { op: 'complete_task', id: t.id }], done ? 'Task reopened' : 'Task done')} />
       <div>
         <p><Icon size={16} aria-hidden /> <a href={hrefOf('task', t.id)}>{t.title}</a>{t.priority === 'high' && <span className="tag">High</span>}{t.status === 'snoozed' && <span className="tag">Snoozed</span>}</p>
-        <small>{t.due_at && <span className={late ? 'late' : undefined}>{when(t.due_at)}</span>}
+        <small>{t.due_at && <span className={late ? 'late' : undefined}>{when(t.due_at)}</span>}{t.task_type === 'meeting' && t.minutes && ` · ${t.minutes} minutes`}{t.task_type === 'meeting' && t.place && <> · <Place at={t.place} /></>}
           {on.map((o) => <span key={o.id}> · <a href={hrefOf(o.object, o.id)}>{o.title}</a></span>)}
           {t.source_agent && <> · <By who={t.source_agent} kind="bot" /></>}</small>
         {t.reasoning && !done && <p className="why">{t.reasoning}</p>}
@@ -69,6 +71,7 @@ function TaskPanel({ id, onClose }: { id: string; onClose: () => void }) {
     <Panel title={t.title} onClose={onClose}>
       {t.source_agent && <div className="from-bot"><p>Queued by <By who={t.source_agent} kind="bot" /></p>{t.reasoning && <><h3>Why</h3><p className="long">{t.reasoning}</p></>}{t.suggested_script && <><h3>Talking points</h3><p className="long">{t.suggested_script}</p></>}</div>}
       {t.links_.phone && t.task_type === 'call' && <p><a className="button main" href={`tel:${t.links_.phone.replace(/[^\d+]/g, '')}`}><Phone size={16} aria-hidden /> Call {t.links_.phone}</a></p>}
+      {t.task_type === 'meeting' && t.due_at && <p className="actions">{t.place && <Place at={t.place} />}{!done && <a className="button" href={toCalendar(t)} target="_blank" rel="noreferrer noopener">Add to Google Calendar</a>}</p>}
       {!done && <form className="finish" onSubmit={async (e) => { e.preventDefault(); if (await save([{ op: 'complete_task', id, text: said, ...(outcome && { outcome }) }], 'Task done')) onClose(); }}>
         {t.task_type === 'call' && <FieldRow field={{ label: 'How did it go?' }}>{(i) => <Input id={i} field={f('outcome')} value={outcome} onChange={(x) => setOutcome(x ?? '')} />}</FieldRow>}
         <FieldRow field={{ label: 'Notes' }}>{(i) => <textarea id={i} rows={3} value={said} onChange={(e) => setSaid(e.target.value)} />}</FieldRow>
@@ -76,7 +79,7 @@ function TaskPanel({ id, onClose }: { id: string; onClose: () => void }) {
       </form>}
       <form onSubmit={async (e) => { e.preventDefault(); await save([{ op: 'update', object: 'task', id, values }]); }}>
         <h3>Details</h3>
-        {['title', 'task_type', 'due_at', 'priority', 'status'].map(row)}{cur.status === 'snoozed' && row('snoozed_until')}
+        {['title', 'task_type', 'due_at', 'priority', 'status'].map(row)}{cur.status === 'snoozed' && row('snoozed_until')}{cur.task_type === 'meeting' && ['minutes', 'place'].map(row)}
         {['contact_id', 'company_id', 'deal_id', 'description'].map(row)}{!t.source_agent && ['suggested_script'].map(row)}{done && ['outcome', 'next_step', 'next_date'].map(row)}{custom.map(row)}
         <footer><button className="main" disabled={!Object.keys(v).length}>Save changes</button>
           <button type="button" onClick={async () => { if (await save([{ op: 'archive', object: 'task', id }], 'Task archived')) onClose(); }}>Archive</button></footer>

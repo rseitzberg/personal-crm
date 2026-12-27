@@ -10,7 +10,7 @@ import { Timeline } from './Timeline';
 const ENDS: Obj[] = ['contact', 'company', 'deal'];
 export function RecordPage({ object, id }: { object: Obj; id: string }) {
   const { data, error } = useRead('record', { object, id }), { schema, save } = useApp();
-  const [full, setFull] = useState(false), [doing, setDoing] = useState<'note' | 'call' | 'email' | 'meeting' | 'task' | 'merge' | 'write' | null>(null);
+  const [full, setFull] = useState(false), [doing, setDoing] = useState<'note' | 'call' | 'email' | 'meeting' | 'task' | 'plan' | 'merge' | 'write' | null>(null);
   if (!data) return <Problem text={error} />;
   const r = data.record as Json, rid = r.id as string;
   const fields = schema.fields[object].filter((f) => full || ['email', 'phone'].includes(f.key) || (r[f.key] != null && r[f.key] !== '' && !(Array.isArray(r[f.key]) && !r[f.key].length)));
@@ -28,7 +28,7 @@ export function RecordPage({ object, id }: { object: Obj; id: string }) {
           <div className="actions">
             {r.phone && <a className="button" href={`tel:${r.phone.replace(/[^\d+]/g, '')}`}>Call</a>}
             {object === 'contact' && r.email && !r.archived_at && <button onClick={() => setDoing('write')}>Write email</button>}
-            <button onClick={() => setDoing('note')}>Add note</button><button onClick={() => setDoing('task')}>Add task</button>
+            <button onClick={() => setDoing('note')}>Add note</button><button onClick={() => setDoing('task')}>Add task</button><button onClick={() => setDoing('plan')}>Plan meeting</button>
             <button onClick={() => setDoing('call')}>Log call</button><button onClick={() => setDoing('email')}>Log email</button><button onClick={() => setDoing('meeting')}>Log meeting</button>
           </div>
           <dl className="props">{fields.map((f) => <Prop key={f.key} f={f} object={object} r={r} />)}</dl>
@@ -47,8 +47,9 @@ export function RecordPage({ object, id }: { object: Obj; id: string }) {
       </div>
       {doing === 'task' && <CreatePanel object="task" start={task} onClose={() => setDoing(null)} />}
       {doing === 'write' && <EmailPanel start={{ to: [{ id: rid, title: r.title_ }] }} onClose={() => setDoing(null)} />}
+      {doing === 'plan' && <CreatePanel object="task" start={{ ...task, title: `Meeting with ${r.title_}`, task_type: 'meeting', minutes: 30 }} onClose={() => setDoing(null)} />}
       {doing === 'merge' && <Merge object={object} r={r} onClose={() => setDoing(null)} />}
-      {doing && doing !== 'task' && doing !== 'merge' && doing !== 'write' && <Log kind={doing} on={{ object, id: rid }} links={data.links} onClose={() => setDoing(null)} />}
+      {doing && doing !== 'task' && doing !== 'plan' && doing !== 'merge' && doing !== 'write' && <Log kind={doing} on={{ object, id: rid }} links={data.links} onClose={() => setDoing(null)} />}
     </>
   );
 }

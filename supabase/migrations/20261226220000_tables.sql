@@ -140,6 +140,8 @@ create table crm.tasks (
   source_agent text, reasoning text, suggested_script text, source_ref text,
   -- how a call went
   outcome text, next_step text, next_date date,
+  -- for a meeting: how long, and an address or a link
+  minutes int check (minutes between 1 and 1440), place text,
   custom jsonb not null default '{}',
   created_by text not null default 'system',
   created_at timestamptz not null default now(),
@@ -235,7 +237,9 @@ insert into crm.fields (object, key, label, type, position, options, standard, r
   ('task','deal_id','Deal','record',15,'[]',true,false),
   ('task','assigned_to','Assigned to','user',16,'[]',true,false),
   ('task','source_agent','Queued by','text',17,'[]',true,true),
-  ('task','source_ref','Source','text',18,'[]',true,false);
+  ('task','source_ref','Source','text',18,'[]',true,false),
+  ('task','minutes','Minutes','number',19,'[]',true,false),
+  ('task','place','Place or link','text',20,'[]',true,false);
 
 with p as (insert into crm.pipelines (name, position) values ('Sales', 1) returning id)
 insert into crm.stages (pipeline_id, name, kind, position)
@@ -436,6 +440,25 @@ create table crm.email_people (
   at timestamptz,
   unique (email_id, contact_id)
 );
+
+-- ---------------------------------------------------------------- booking pages
+-- Where people outside pick a free time. See 20261226220600_meetings.sql.
+create table crm.booking_pages (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (btrim(name) <> '' and length(name) <= 100),
+  slug text not null check (slug ~ '^[a-z0-9][a-z0-9-]{1,48}$'),
+  minutes int not null check (minutes between 5 and 480),
+  hours jsonb not null, -- [{"day": 1, "from": "09:00", "to": "17:00"}], 1 is Monday, in the owner's time zone
+  notice_hours int not null check (notice_hours between 0 and 720),
+  days_ahead int not null check (days_ahead between 1 and 365),
+  gap int not null check (gap between 0 and 240), -- minutes kept free around each meeting
+  place text, intro text,
+  state text not null default 'closed' check (state in ('open', 'closed')),
+  created_by text not null default 'system',
+  created_at timestamptz not null default now(),
+  archived_at timestamptz
+);
+create unique index booking_pages_slug on crm.booking_pages (slug) where archived_at is null;
 
 -- ---------------------------------------------------------------- the owner's own screen setup
 create table crm.views (
