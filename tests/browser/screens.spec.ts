@@ -46,7 +46,7 @@ test('link a company, make a new one from the card, and unlink', async ({ page }
 
 test('search, sort, filter with a group, save and pin a view, edit in the table', async ({ page, isMobile }) => {
   await go(page, '/contacts'); const rows = page.locator('.grid tbody tr');
-  await page.getByLabel('Search contacts').fill('whitcombe'); await expect(rows).toHaveCount(2); await page.getByLabel('Search contacts').fill(''); await expect(rows).toHaveCount(8);
+  await page.getByLabel('Search contacts').fill('whitcombe'); await expect(rows).toHaveCount(4); await page.getByLabel('Search contacts').fill(''); await expect(rows).toHaveCount(13);
   await page.getByRole('button', { name: 'Name' }).click(); await page.getByRole('button', { name: /^Name/ }).click(); await expect(rows.first()).toContainText('Tom');
   await page.getByRole('button', { name: 'Filter' }).click(); await page.getByRole('button', { name: 'Add rule' }).click();
   await page.getByLabel('Field').selectOption('lifecycle_stage'); await page.locator('.rule select').nth(2).selectOption('lead'); await expect(rows).toHaveCount(3);
@@ -174,7 +174,8 @@ test('meetings: plan one, make a booking page, open it, and book as a visitor', 
 });
 
 test('people: related to each other, and who to keep in touch with', async ({ page }) => {
-  const touch = page.locator('section', { has: page.getByRole('heading', { name: 'Keep in touch' }) }); await expect(touch).toContainText('Ana Whitcombe'); await expect(touch).toContainText('turns'); await expect(touch).toContainText('planned every 14 days');
+  const touch = page.locator('section', { has: page.getByRole('heading', { name: 'Birthdays and keeping in touch' }) }); await expect(touch).toContainText('Rosa WhitcombeBirthday today, turns'); await expect(touch).toContainText('Dev AnandBirthday tomorrow');
+  expect((await touch.boundingBox())!.y).toBeLessThan(400); await touch.getByRole('button', { name: /^Show/ }).click(); await expect(touch).toContainText('planned every 14 days'); await expect(touch).not.toContainText('Omar Haddad');
   await openContact(page, 'Sofia Marek'); const box = page.locator('.right section', { hasText: 'Related people' }); await box.getByRole('button', { name: 'Add' }).click(); await box.getByRole('searchbox').fill('priya'); await box.getByRole('button', { name: /Priya Lindqvist/ }).click();
   await box.getByLabel("Priya Lindqvist is Sofia Marek's").fill('Mother'); await box.getByRole('button', { name: 'Save' }).click(); await expect(box.locator('.cards')).toContainText('Mother');
   await box.getByRole('link', { name: 'Priya Lindqvist' }).click(); await expect(page.getByRole('heading', { name: 'Priya Lindqvist', level: 1 })).toBeVisible(); await expect(box.locator('.cards')).toContainText('Child'); await box.getByRole('button', { name: 'Remove relation with Sofia Marek' }).click(); await expect(box).toContainText('None yet');

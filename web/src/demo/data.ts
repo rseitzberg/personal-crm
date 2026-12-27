@@ -15,6 +15,23 @@ const co = (ref: string, name: string, domain: string, phone: string, industry: 
 const person = (ref: string, first_name: string, last_name: string, v: Op): Op => ({ op: 'create', object: 'contact', ref, values: { first_name, last_name, ...v } });
 const link = (a: string, ai: string, b: string, bi: string): Op => ({ op: 'link', a: { object: a, id: `$${ai}` }, b: { object: b, id: `$${bi}` } });
 
+/** Family and friends. Dates move with today, so Home always has birthdays and people to catch up with. */
+const born = (year: number, n: number) => `${year}${date(n).slice(4)}`; // leap years only, so that February 29 works
+const talk = (ref: string, kind: string, n: number, text: string): Op => ({ op: 'log', kind, text, at: day(-n, 17), on: [{ object: 'contact', id: `$${ref}` }] });
+export const family: Op[] = [
+  { op: 'create', object: 'contact', ref: 'rosa', values: { first_name: 'Rosa', last_name: 'Whitcombe', phone: '+1 414 555 0161', lifecycle_stage: 'personal', birthday: born(1952, 0), keep_in_touch_days: 7 } },
+  { op: 'create', object: 'contact', ref: 'dev', values: { first_name: 'Dev', last_name: 'Anand', phone: '+1 312 555 0164', email: 'dev@mail.example', lifecycle_stage: 'personal', birthday: born(1988, 1), keep_in_touch_days: 30 } },
+  { op: 'create', object: 'contact', ref: 'grace', values: { first_name: 'Grace', last_name: 'Holloway', phone: '+1 773 555 0166', lifecycle_stage: 'personal', keep_in_touch_days: 90 } },
+  { op: 'create', object: 'contact', ref: 'lily', values: { first_name: 'Lily', last_name: 'Whitcombe', lifecycle_stage: 'personal', birthday: born(2016, 9) } },
+  { op: 'create', object: 'contact', ref: 'omar', values: { first_name: 'Omar', last_name: 'Haddad', phone: '+1 312 555 0168', lifecycle_stage: 'personal', keep_in_touch_days: 30 } },
+  { op: 'update', object: 'contact', id: 'ANA', values: { birthday: born(1984, 4), keep_in_touch_days: 30 } }, { op: 'update', object: 'contact', id: 'BEN', values: { keep_in_touch_days: 14 } },
+  talk('rosa', 'call', 12, 'She is planning the garden for spring and wants help with the raised beds.'), talk('dev', 'meeting', 48, 'Dinner downtown. He starts a new job after the holidays.'),
+  talk('grace', 'call', 130, 'The lease runs until June. She will send the new terms.'), talk('omar', 'call', 9, 'Talked about the fishing trip.'),
+  { op: 'log', kind: 'call', text: 'Caught up. He is thinking about a second location.', at: day(-20, 17), on: [{ object: 'contact', id: 'BEN' }] },
+  ...[['ANA', 'BEN', 'Spouse'], ['BEN', '$rosa', 'Mother'], ['ANA', '$rosa', 'Mother-in-law', 'Daughter-in-law'], ['ANA', '$lily', 'Daughter', 'Mother'], ['BEN', '$lily', 'Daughter', 'Father'], ['$lily', '$rosa', 'Grandmother'],
+    ['BEN', '$dev', 'Friend'], ['$dev', '$omar', 'Brother-in-law', 'Brother-in-law'], ['$dev', '$grace', 'Landlord', 'Tenant'], ['MAYA', 'LUIS', 'Neighbor']].map(([contact, other, what, back]) => ({ op: 'relate', contact, other, what, ...(back && { back }) })),
+];
+
 export const records: Op[] = [
   co('harbor', 'Harbor Point Apartments', 'harborpoint.example', '+1 312 555 0110', 'Property management', 140),
   co('lakeside', 'Lakeside Diner', 'lakesidediner.example', '+1 312 555 0122', 'Restaurant', 6),

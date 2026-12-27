@@ -15,6 +15,7 @@ export function Home() {
     <>
       <h1>{new Date(`${d.date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</h1>
       {d.waiting > 0 && <p className="notice"><a href="#/review">{d.waiting === 1 ? '1 change from a bot is' : `${d.waiting} changes from bots are`} waiting for you</a></p>}
+      <Touch t={d.touch} today={d.date} />
       <News />
       <div className="home">
         <section>
@@ -23,7 +24,6 @@ export function Home() {
           {!d.tasks.rows.length && <Empty>Nothing due. <a href="#/tasks">See all tasks</a></Empty>}
           {d.tasks.total > d.tasks.rows.length && <a href="#/tasks">See all {d.tasks.total}</a>}
         </section>
-        <Touch t={d.touch} />
         <section>
           <h2>Open {low('deal', true)}</h2>
           {pipes.map((p) => <div key={p}>{pipes.length > 1 && <h3>{p}</h3>}<table className="bars"><tbody>{lines.filter((l) => l.pipeline === p).map((l) => (
