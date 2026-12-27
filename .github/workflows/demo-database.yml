@@ -1,7 +1,7 @@
 name: Demo database
 
 # Brings the made-up demo in Quorumplane's demo project up to date after a merge: new migrations, and made-up data the first time.
-# The secret CRM_DEMO_DB opens the CRM's own role there, nothing else. Never add a real database here: that one only changes by a release.
+# The secret CRM_DEMO_DB is saved in the environment `demo`. It opens the CRM's own role there, nothing else. Never add a real database here: that one only changes by a release.
 
 on:
   push:
@@ -20,6 +20,7 @@ jobs:
   update:
     name: Update the demo database
     if: github.ref == 'refs/heads/main'
+    environment: demo
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -30,5 +31,5 @@ jobs:
         with: { node-version: 22 }
       - name: Migrations, owner and made-up data
         run: |
-          if [ -z "$CRM_DEMO_DB" ]; then echo "::notice::The secret CRM_DEMO_DB is not saved yet, so there is nothing to do."; exit 0; fi
+          if [ -z "$CRM_DEMO_DB" ]; then echo "::notice::The secret CRM_DEMO_DB is not saved in the environment demo yet, so the demo database was not touched."; exit 0; fi
           scripts/demo-db.sh
