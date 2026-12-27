@@ -3,7 +3,7 @@
 Address: `<API_URL>/functions/v1/crm`. Every request needs `Authorization: Bearer <bot key>`. The owner makes and turns off keys in Settings, Bots. A key can be read-only. It reaches nothing but this address.
 
 - **MCP:** `POST /mcp`. `tools/list` describes every tool. Start with `crm_schema`.
-- **Plain JSON:** `POST /v1/<action>` with a JSON body, or `GET /v1/<action>?...`. Actions: `schema`, `submit`, `status`, `withdraw`, `search`, `list`, `record`, `timeline`, `events`, `dashboard`, `report`, `board`, `duplicates`, `import`, `segments`, `segments/preview`, `workflows`, `workflows/estimate`, `handoffs`, `feedback`.
+- **Plain JSON:** `POST /v1/<action>` with a JSON body, or `GET /v1/<action>?...`. Actions: `schema`, `submit`, `status`, `withdraw`, `search`, `list`, `record`, `timeline`, `events`, `dashboard`, `report`, `board`, `duplicates`, `import`, `segments`, `segments/preview`, `workflows`, `workflows/estimate`, `templates`, `emails`, `emails/preview`, `handoffs`, `feedback`.
 
 ## What saves at once and what waits
 
@@ -11,7 +11,7 @@ Address: `<API_URL>/functions/v1/crm`. Every request needs `Authorization: Beare
 |---|---|
 | Details, notes, tasks, links, new fields, stages and segments | Saved at once, logged, can be undone |
 | More than 10 new records from one bot in an hour | Waits for the owner |
-| Deleting (archiving), merging, starting a workflow | Always waits |
+| Deleting (archiving), merging, starting a workflow, approving an email | Always waits |
 
 The owner can make any of the first group wait, and can change the 10. At 0, every new record waits. An answer has `status`: `approved` (saved) or `pending` (waiting), with a `review_id` to ask about later. There is no tool to approve, on purpose.
 
@@ -88,6 +88,21 @@ A workflow does its steps for each record its trigger lets in. Bots can write on
 - `workflows/estimate` says how many records match before anything starts.
 - What a workflow does is logged under its name and can be undone like any change. One that is set off too often, or sets off others in a circle, is paused and the owner sees why.
 - **Hand-offs:** when an answer has `handoffs_waiting`, call `handoffs` (MCP: `crm_handoffs`). When one is done, call it again with its `id` and a short `reply`.
+
+## Emails
+
+The CRM sends nothing itself. A bot writes a draft, the owner approves it, and then the owner sends each person's email from their own mail app. Do not send any yourself unless the owner told you to.
+
+```json
+{ "reason": "You asked for a winter check email", "ops": [
+  { "op": "create_email", "ref": "e", "subject": "Winter check for {{company.name|your place}}", "body": "Hi {{first_name|there}}, does next week suit you?", "segments": ["Quiet leads"] },
+  { "op": "approve_email", "id": "$e" } ] }
+```
+
+- **To:** `to` takes contact ids, `segments` takes ids or names. `template` starts from a template's subject and body. Texts are plain and take the same `{{field}}` names as workflows.
+- `emails/preview` takes an `id`, or a `subject`, `body`, `to` and `segments`. It says who gets it, what the first few read, and who is left out: `no_address`, `opted_out` (the contact field `no_group_email`) or `same_address`.
+- Approving fixes who gets it and the text for each. While the owner is deciding, bots cannot change the draft.
+- `mark_sent` with the email's `id` and a `contact` puts it on that person's timeline. With `"skip": true` it only leaves them out.
 
 ## Listening
 

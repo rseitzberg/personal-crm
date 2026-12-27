@@ -1,19 +1,20 @@
 import { useState } from 'react';
 import { type Json, type Obj, type Op, decide, undo } from '../api';
 import { type Field, OBJ, hrefOf, low, show, useRead, when } from '../lib';
+import { Preview } from './Emails';
 import { StepList, triggerText } from './Workflows';
 import { Totals } from './Import';
 import { SendBack } from './News';
 import { By, Empty, FieldRow, Panel, Problem, useApp } from '../ui';
 
-const WAITS: Record<string, string> = { merge: 'merges records', delete: 'removes something', big_batch: 'a big batch', loop: 'repeats itself', looks_wrong: 'looks wrong', details: 'changes details', notes: 'adds notes', tasks: 'changes tasks', links: 'changes links', structure: 'changes fields, pipelines, segments or workflows', automation: 'starts a workflow' };
-const HIDE = new Set(['id', 'created_at', 'updated_at', 'created_by', 'archived_at', 'merged_into', 'custom', 'stage_since', 'closed_at', 'completed_at', 'source_agent', 'source_ref', 'currency', 'change_id', 'seq', 'recorded_at', 'actor', 'actor_kind', 'data', 'retracted_at', 'position', 'standard', 'read_only', 'owner_id', 'assigned_to', 'active_since', 'trigger', 'steps', 'why', 'again']);
-const WORD: Record<string, string> = { workflows: 'workflow', links: 'link', fields: 'field', pipelines: 'pipeline', stages: 'stage', activities: 'timeline entry', segments: 'segment', segment_members: 'segment member' };
+const WAITS: Record<string, string> = { merge: 'merges records', delete: 'removes something', big_batch: 'a big batch', loop: 'repeats itself', looks_wrong: 'looks wrong', details: 'changes details', notes: 'adds notes', tasks: 'changes tasks', links: 'changes links', structure: 'changes fields, pipelines, segments, workflows or emails', automation: 'starts a workflow', send: 'approves an email' };
+const HIDE = new Set(['id', 'created_at', 'updated_at', 'created_by', 'archived_at', 'merged_into', 'custom', 'stage_since', 'closed_at', 'completed_at', 'source_agent', 'source_ref', 'currency', 'change_id', 'seq', 'recorded_at', 'actor', 'actor_kind', 'data', 'retracted_at', 'position', 'standard', 'read_only', 'owner_id', 'assigned_to', 'active_since', 'trigger', 'steps', 'why', 'again', 'people', 'segments', 'state', 'approved_at']);
+const WORD: Record<string, string> = { workflows: 'workflow', emails: 'email', templates: 'email template', links: 'link', fields: 'field', pipelines: 'pipeline', stages: 'stage', activities: 'timeline entry', segments: 'segment', segment_members: 'segment member' };
 
 /** What one row of the database looked like before and after, in words. */
 function Row({ r }: { r: Json }) {
   const { schema } = useApp(), obj = OBJ[r.tbl] as Obj | undefined, b = { ...r.before, ...r.before?.custom }, a = { ...r.after, ...r.after?.custom };
-  const name = r.title ?? a.title ?? a.name ?? a.label ?? ([a.first_name, a.last_name].filter(Boolean).join(' ') || a.email || a.kind || '');
+  const name = r.title ?? a.title ?? a.name ?? a.label ?? ([a.first_name, a.last_name].filter(Boolean).join(' ') || a.email || a.subject || a.kind || '');
   const verb = !r.before ? 'Add' : !r.after ? 'Remove' : a.merged_into && !b.merged_into ? 'Merge away' : a.archived_at && !b.archived_at ? 'Archive' : !a.archived_at && b.archived_at ? 'Bring back' : 'Change';
   const say = (k: string, v: any) => { const f = obj && schema.fields[obj].find((x: Field) => x.key === k); return v == null || v === '' || (Array.isArray(v) && !v.length) ? '' : f ? show(f, v, schema) || (f.type === 'record' ? 'linked' : String(v)) : typeof v === 'object' ? JSON.stringify(v) : String(v); };
   const keys = ['Remove', 'Archive', 'Merge away'].includes(verb) || r.tbl === 'links' ? [] : [...new Set([...Object.keys(b), ...Object.keys(a)])].filter((k) => !HIDE.has(k) && (r.before || !['name', 'title', 'first_name', 'last_name', 'label'].includes(k)) && JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null) && (say(k, a[k]) || say(k, b[k])));
@@ -41,6 +42,10 @@ function Change({ id, open }: { id: string; open: boolean }) {
       {c.feedback && <p>You sent back: {c.feedback} <small>{c.answered_by ? <a href={`#/review/${c.answered_by}`}>See what it changed</a> : c.feedback_reply ? `It answered: ${c.feedback_reply}` : c.feedback_done_at ? 'Answered' : 'Not answered yet'}</small></p>}
       {c.import?.rows_processed != null && <><p><b>Import: {c.import.name}</b></p><Totals s={c.import} waiting={waiting} /></>}
       <ul className="rows">{shown.map((r, i) => <Row key={i} r={r} />)}</ul>
+      {waiting && (c.ops as Op[]).filter((o) => o.op === 'approve_email').map((o, i) => {
+        // an email made in the same change does not exist yet, so take it from what would be added
+        const n = (c.ops as Op[]).filter((x) => x.op === 'create_email').findIndex((x) => x.ref && `$${x.ref}` === o.id), made = n >= 0 ? (c.rows as Json[]).filter((r) => r.tbl === 'emails' && !r.before)[n]?.after : null;
+        return <Preview key={i} of={made ? { subject: made.subject, body: made.body, to: made.people, segments: made.segments } : { id: o.id }} />; })}
       {rows.length > shown.length && <button className="link" onClick={() => setAll(true)}>{c.import && rows.length >= 200 ? 'Show the first 200' : `Show all ${rows.length}`}</button>}
       {waiting && <div className="actions"><button className="main" disabled={busy} onClick={() => void act(true)}>Approve</button><button disabled={busy} onClick={() => void act(false)}>Reject</button>{!c.import && <button disabled={busy} onClick={() => setEditing(true)}>Edit first</button>}
         <input aria-label="Note to the bot" placeholder="Note to the bot (optional)" value={note} onChange={(e) => setNote(e.target.value)} /></div>}

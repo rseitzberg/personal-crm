@@ -288,7 +288,7 @@ do $$ declare o text; t text; begin
     execute format('create trigger a_stamp before update on crm.%I for each row execute function crm.stamp()', t);
     execute format('create trigger b_tell after insert or update on crm.%I for each row execute function crm.tell_timeline(%L)', t, o);
   end loop;
-  foreach t in array array['contacts','companies','deals','tasks','links','fields','pipelines','stages','activities','activity_links','segments','segment_members','workflows'] loop
+  foreach t in array array['contacts','companies','deals','tasks','links','fields','pipelines','stages','activities','activity_links','segments','segment_members','workflows','templates','emails','email_people'] loop
     execute format('create trigger a_log after insert or update or delete on crm.%I for each row execute function crm.log_row()', t);
   end loop;
 end $$;
@@ -505,10 +505,13 @@ create function crm.op_class(op jsonb) returns text language sql immutable set s
     when op ->> 'op' = 'link' then 'links'
     when op ->> 'op' = 'unlink' then 'links'
     when op ->> 'op' in ('create_field', 'update_field', 'create_pipeline', 'update_pipeline', 'create_stage', 'update_stage',
-      'create_segment', 'update_segment', 'segment_add', 'segment_remove', 'create_workflow', 'update_workflow', 'pause_workflow') then 'structure'
+      'create_segment', 'update_segment', 'segment_add', 'segment_remove', 'create_workflow', 'update_workflow', 'pause_workflow',
+      'create_template', 'update_template', 'create_email', 'update_email') then 'structure'
+    when op ->> 'op' = 'mark_sent' then 'notes'
+    when op ->> 'op' = 'approve_email' then 'send'
     when op ->> 'op' = 'start_workflow' then 'automation'
     when op ->> 'op' = 'merge' then 'merge'
-    when op ->> 'op' in ('archive', 'archive_field', 'archive_stage', 'archive_pipeline', 'archive_segment', 'archive_workflow', 'retract') then 'delete'
+    when op ->> 'op' in ('archive', 'archive_field', 'archive_stage', 'archive_pipeline', 'archive_segment', 'archive_workflow', 'archive_template', 'archive_email', 'retract') then 'delete'
   end $$;
 
 -- An import does several kinds of thing at once.
@@ -700,6 +703,7 @@ begin
   when 'import' then return crm.run_import(op);
   when 'create_segment', 'update_segment', 'archive_segment', 'segment_add', 'segment_remove' then return crm.segment_op(op, refs);
   when 'create_workflow', 'update_workflow', 'start_workflow', 'pause_workflow', 'archive_workflow' then return crm.workflow_op(op, refs);
+  when 'create_template', 'update_template', 'archive_template', 'create_email', 'update_email', 'approve_email', 'mark_sent', 'archive_email' then return crm.email_op(op, refs);
   else
     raise exception 'unknown_op: %', coalesce(kind, 'none');
   end case;
@@ -727,7 +731,8 @@ begin
       when unique_violation then
         raise exception 'step %: taken: %', i, case when sqlerrm like '%companies_domain%' then 'another company already has that domain; use upsert to update it'
           when sqlerrm like '%segments_name%' then 'there is already a segment with that name'
-          when sqlerrm like '%workflows_name%' then 'there is already a workflow with that name' else sqlerrm end;
+          when sqlerrm like '%workflows_name%' then 'there is already a workflow with that name'
+          when sqlerrm like '%templates_name%' then 'there is already a template with that name' else sqlerrm end;
       when check_violation or not_null_violation then
         raise exception 'step %: bad_value: %', i, case when sqlerrm like '%contact_has_something%' then 'a contact needs a name, an email or a phone' else sqlerrm end;
       when invalid_text_representation or invalid_datetime_format or datetime_field_overflow or numeric_value_out_of_range or foreign_key_violation then
@@ -745,7 +750,7 @@ create function crm.preview_of(p_change uuid) returns jsonb language sql stable 
   select coalesce(jsonb_agg(jsonb_build_object('tbl', tbl, 'id', row_id, 'before', before, 'after', after,
       'title', case tbl when 'contacts' then crm.title_of('contact', row_id) when 'companies' then crm.title_of('company', row_id)
         when 'deals' then crm.title_of('deal', row_id) when 'tasks' then crm.title_of('task', row_id) end) order by id), '[]')
-  from crm.change_rows where change_id = p_change and tbl not in ('activity_links')
+  from crm.change_rows where change_id = p_change and tbl not in ('activity_links', 'email_people')
     and not (tbl = 'activities' and coalesce(after ->> 'kind', '') not in ('note', 'call', 'email', 'meeting'))
     -- enough to judge a large import by; its totals are in the result
     and id < coalesce((select r.id from crm.change_rows r where r.change_id = p_change and r.tbl in ('contacts', 'companies', 'deals', 'tasks') order by r.id offset 200 limit 1), 9223372036854775807) $$;
@@ -775,7 +780,7 @@ begin
   for op in select * from jsonb_array_elements(ops) loop
     if crm.op_classes(op) is null then raise exception 'unknown_op: %', coalesce(op ->> 'op', 'none'); end if;
     foreach cls in array crm.op_classes(op) loop
-      if p_kind = 'bot' and (cls in ('merge', 'delete', 'automation') or coalesce(pol ->> cls, 'ask') <> 'auto') and not cls = any (waits) then waits := waits || cls; end if;
+      if p_kind = 'bot' and (cls in ('merge', 'delete', 'automation', 'send') or coalesce(pol ->> cls, 'ask') <> 'auto') and not cls = any (waits) then waits := waits || cls; end if;
     end loop;
   end loop;
   -- one batch at a time per bot, so the hourly count below cannot be raced
@@ -870,7 +875,8 @@ begin
       end if;
     elsif r.before is null then -- it was made by this change
       if cur is null then continue; end if;
-      if r.tbl in ('links', 'segment_members') then execute format('delete from crm.%I where id = $1', r.tbl) using r.row_id; continue; end if;
+      if r.tbl = 'email_people' and cur ->> 'state' <> 'waiting' then raise exception 'changed_since: some of these emails were already sent'; end if;
+      if r.tbl in ('links', 'segment_members', 'email_people') then execute format('delete from crm.%I where id = $1', r.tbl) using r.row_id; continue; end if;
       if exists (select 1 from crm.change_rows x join crm.changes h on h.id = x.change_id
                  where x.row_id = r.row_id and x.id > r.id and x.change_id <> p_id and h.status = 'applied' and x.before is not null) then
         if soft then left_ := left_ + 1; continue; end if;

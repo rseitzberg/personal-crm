@@ -68,6 +68,27 @@ test('workflows run as they do in the database', async () => {
   expect(await flows(async (fn, a) => demo.call(fn, a))).toEqual(await flows(real));
 }, 60_000);
 
+async function mail(call: Call) {
+  const seen: any[] = [], write = (ops: object[], meta: object = {}) => call('write', { ops, meta }), read = (action: string, args: object = {}) => call('read', { action, args });
+  const [ada, bo, cy, , seg] = (await write([...[['Ada', 'ada@x.example'], ['Bo', 'bo@x.example'], ['Cy', null], ['Di', 'ADA@x.example']].map(([first_name, email]) => ({ op: 'create', object: 'contact', values: { first_name, email, ...(first_name === 'Bo' && { no_group_email: true }) } })), { op: 'create_segment', name: 'All', filter: { field: 'first_name', op: 'not_empty' } }])).results.map((r: any) => r.id);
+  await write([{ op: 'create_template', name: 'Hello', subject: 'Hi {{first_name|there}}', body: 'At {{company.name|home}}' }]);
+  const id = (await write([{ op: 'create_email', template: 'HELLO', to: [ada], segments: ['all'], reply_to: 'me@x.example' }])).results[0].id;
+  const look = async () => (await read('emails', { id })).map((e: any) => [e.subject, e.body, e.state, e.reply_to, e.to.map((x: any) => x.title), e.segments.map((s: any) => s.name), e.counts, e.people.map((p: any) => [p.title, p.address, p.subject, p.body, p.state])])[0];
+  const bare = (p: any) => [p.total, p.left_out.map((x: any) => [x.title, x.why]), p.left_out_total, p.people.map((x: any) => [x.title, x.address, x.subject, x.body])];
+  seen.push(await look(), bare(await read('email_preview', { id })), bare(await read('email_preview', { to: [bo], subject: 'a', body: 'b' })), bare(await read('email_preview', { to: [cy], subject: 'a' })));
+  const yes = await write([{ op: 'update_email', id, to: [ada, bo], segments: [] }, { op: 'update', object: 'contact', id: bo, values: { no_group_email: false } }, { op: 'approve_email', id }]); seen.push(yes.results.at(-1).people, await look());
+  const one = await write([{ op: 'mark_sent', id, contact: ada }]); await write([{ op: 'mark_sent', id, contact: bo, skip: true }]); seen.push((await look())[6], (await read('timeline', { object: 'contact', id: ada, kinds: ['email'] })).items.map((i: any) => [i.title, i.body, i.data.direction]));
+  const no = (p: Promise<any>) => p.then(() => 'let in', (e: Error) => e.message.replace(/^step \d+: /, '').split(':')[0]);
+  seen.push(await no(call('undo', { id: yes.review_id }))); await call('undo', { id: one.review_id }); seen.push(await look());
+  for (const bad of [{ op: 'update_email', id, body: 'x' }, { op: 'approve_email', id }, { op: 'create_email', subject: '{{nope}}' }, { op: 'create_email', subject: 'a\nb' }, { op: 'create_email', reply_to: 'x' }, { op: 'create_template', name: 'hello' }, { op: 'create_template', name: 'x', body: 'x'.repeat(50001) }, { op: 'mark_sent', id, contact: cy }]) seen.push(await no(write([bad])));
+  await write([{ op: 'create_email', segments: [seg] }]); seen.push(await no(write([{ op: 'archive_segment', id: seg }])), (await read('emails')).length);
+  return JSON.parse(JSON.stringify(seen));
+}
+test('emails work as they do in the database', async () => {
+  const crm = await freshCrm(), demo = createEngine(OWNER), real: Call = async (fn, a: any) => (fn === 'read' ? crm.read(a.action, a.args) : fn === 'undo' ? crm.undo(a.id) : crm.write(a.ops, a.meta));
+  expect(await mail(async (fn, a) => demo.call(fn, a))).toEqual(await mail(real));
+}, 60_000);
+
 test('the demo takes 2000 rows without freezing the page for long', () => {
   const demo = createEngine(OWNER), rows = Array.from({ length: 2000 }, (_, i) => [`F${i}`, `p${i}@x.example`, `Firm ${i % 50}`]);
   expect(demo.call('write', { ops: [{ op: 'import', columns: ['First name', 'Email', 'Company'], rows }] }).results[0]).toMatchObject({ contacts_created: 2000, companies_created: 50 });

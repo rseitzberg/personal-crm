@@ -11,7 +11,7 @@ Both values are public. A secret key is refused by the build.
 
 ## Done: the address is up with made-up data
 
-The owner did these steps on 2026-12-26. Every merge to `main` now changes the public address, so a merge needs the owner's go-ahead.
+The owner did these steps on 2026-12-26. Every merge to `main` now changes that address. The owner allows that for as long as it shows made-up data.
 
 Needs `main` to hold this file. In the [Cloudflare dashboard](https://dash.cloudflare.com):
 
@@ -32,6 +32,22 @@ Needs `main` to hold this file. In the [Cloudflare dashboard](https://dash.cloud
 4. **Save and Deploy**, and wait for the build to finish.
 5. Open the `crm` Worker, Settings, Domains & Routes, **Add**, **Custom Domain**. Type `crm.` and your domain, then **Add Custom Domain**. Cloudflare makes the DNS record and the certificate; the domain must already be on Cloudflare, with no existing record for that name.
 
+## Next: two copies from this one repository
+
+| | Demo | Real |
+|---|---|---|
+| Data | Made-up only | The owner's contacts |
+| Database | Quorumplane's free demo project | Its own private project. Paid, so the owner decides when |
+| Address | Its own, such as `crm-demo.` and the domain | `crm.` and the domain |
+| Changes when | Something is merged to `main` | The owner approves a release |
+
+**The order matters.** `crm.` shows the demo today and follows `main`. Before it is connected to a real database:
+
+1. Give the demo its own Worker and address, following `main`.
+2. Turn off automatic builds from `main` for the Worker behind `crm.`.
+3. Make a release publish it instead: the owner approves the release on GitHub, and that applies the migrations, deploys the bot function and publishes the site, in that order. On GitHub's free plan the approval step needs a public repository, so check the whole history for anything private before making it public.
+4. Merge something small and check that `crm.` did not change.
+
 ## Later: switch it to the real CRM
 
 Waits for the owner's choice of database project (see Open in [PLAN.md](PLAN.md)), and for the lock and restore tests.
@@ -41,5 +57,5 @@ Waits for the owner's choice of database project (see Open in [PLAN.md](PLAN.md)
    - **Our own project:** also turn sign-ups off, turn authenticator apps on, set the site address, and expose nothing else we do not use.
    - **A project shared with another app:** keep everything already on the list. Sign-ups, the site address, keys and all other settings belong to that app; ask its owner. We need authenticator apps on.
 3. Add the owner's login and make it the owner (README).
-4. In Cloudflare: the `crm` Worker, Settings, Build, build variables. Change `CRM_SITE` to the project address and the publishable key with a space between them, then start a new build.
+4. In Cloudflare: the `crm` Worker, Settings, Build, build variables. Change `CRM_SITE` to the project address and the publishable key with a space between them, then publish it with a release. The four steps above come first.
 5. Open the address in a private tab: only the sign-in form should show.
