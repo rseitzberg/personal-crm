@@ -5,5 +5,7 @@
   "assets": { "directory": "./dist-site", "not_found_handling": "none" },
   // reachable only on the custom domain, which is added in the dashboard
   "workers_dev": false,
-  "preview_urls": false
+  "preview_urls": false,
+  // the Worker crm-demo: the CRM on the made-up demo database, deployed with --env demo
+  "env": { "demo": {} }
 }

@@ -9,5 +9,5 @@
 - The demo's `web/src/demo/engine.ts` imitates the database in plain JavaScript. When the engine changes, change it too.
 - Our own code only. Ideas from other CRMs are fine; their code is not. Pull request 1 (built on Atomic CRM, MIT) is a reference, not a source.
 - Migrations run as `crm_migrator`, which has no access to the `auth` schema: use `crm.uid()` and `crm.jwt()`. A new table needs forced row-level security and the `ours` policy.
-- Until the CRM is hosted, migrations may be edited in place. After that, only add new ones.
+- The migrations in the repository are on the hosted demo database, or about to be: never edit one, only add new ones. Merging to `main` applies them there (`.github/workflows/demo-database.yml`).
 - Run the four checks in the README before you open a pull request.

@@ -1,0 +1,34 @@
+name: Demo database
+
+# Brings the made-up demo in Quorumplane's demo project up to date after a merge: new migrations, and made-up data the first time.
+# The secret CRM_DEMO_DB opens the CRM's own role there, nothing else. Never add a real database here: that one only changes by a release.
+
+on:
+  push:
+    branches: [main]
+    paths: ['supabase/migrations/**', scripts/demo-db.sh, .github/workflows/demo-database.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-database
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Update the demo database
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CRM_DEMO_DB: ${{ secrets.CRM_DEMO_DB }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22 }
+      - name: Migrations, owner and made-up data
+        run: |
+          if [ -z "$CRM_DEMO_DB" ]; then echo "::notice::The secret CRM_DEMO_DB is not saved yet, so there is nothing to do."; exit 0; fi
+          scripts/demo-db.sh
