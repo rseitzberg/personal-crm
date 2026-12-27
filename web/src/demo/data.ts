@@ -19,6 +19,7 @@ const link = (a: string, ai: string, b: string, bi: string): Op => ({ op: 'link'
 /** Family and friends. Dates move with today, so Home always has birthdays and people to catch up with. */
 const born = (year: number, n: number) => `${year}${date(n).slice(4)}`; // leap years only, so that February 29 works
 const talk = (ref: string, kind: string, n: number, text: string): Op => ({ op: 'log', kind, text, at: day(-n, 17), on: [{ object: 'contact', id: `$${ref}` }] });
+const message = (id: string, network: string | null, direction: 'in' | 'out', at: string, text: string): Op => ({ op: 'log', kind: network ? 'social' : 'text', ...(network && { network }), direction, text, at, on: [{ object: 'contact', id }] });
 export const family: Op[] = [
   { op: 'create', object: 'contact', ref: 'rosa', values: { first_name: 'Rosa', last_name: 'Whitcombe', phone: '+1 414 555 0161', lifecycle_stage: 'personal', birthday: born(1952, 0), keep_in_touch_days: 7 } },
   { op: 'create', object: 'contact', ref: 'dev', values: { first_name: 'Dev', last_name: 'Anand', phone: '+1 312 555 0164', email: 'dev@mail.example', lifecycle_stage: 'personal', birthday: born(1988, 1), keep_in_touch_days: 30 } },
@@ -32,6 +33,10 @@ export const family: Op[] = [
   { op: 'create', object: 'deal', ref: 'attic', values: { name: 'Insulate the attic', pipeline_id: 'Home projects', stage_id: 'Under way', close_date: date(20) } }, { op: 'create', object: 'deal', values: { name: 'Repaint the hallway', pipeline_id: 'Home projects', stage_id: 'Idea' } },
   talk('rosa', 'call', 12, 'She is planning the garden for spring and wants help with the raised beds.'), talk('dev', 'meeting', 48, 'Dinner downtown. He starts a new job after the holidays.'),
   talk('grace', 'call', 130, 'The lease runs until June. She will send the new terms.'), talk('omar', 'call', 9, 'Talked about the fishing trip.'),
+  message('MAYA', null, 'in', day(-1, 9), 'Can you come by at 8 instead of 9 on Thursday?'), message('MAYA', null, 'out', day(-1, 10), 'Yes, 8 works. See you at the side door.'),
+  message('$omar', 'WhatsApp', 'in', day(-1, 19), 'Found a cabin by the lake for the fishing trip. Four beds.'), message('$omar', 'WhatsApp', 'out', day(-1, 20), 'Looks great. I will ask Dev about the dates.'),
+  message('LUIS', 'Instagram', 'in', day(-2, 12), 'Saw the photos of the diner kitchen you posted. Could we use one on our page?'), message('TOM', 'LinkedIn', 'in', day(-3, 15), 'Good to meet you in Milwaukee. Who does your website?'),
+  { op: 'log', kind: 'email', title: 'Survey of the 88 units', text: 'Sent the outline of the survey and two possible dates.', direction: 'out', at: day(-2, 8), on: [{ object: 'contact', id: 'PRIYA' }] },
   { op: 'log', kind: 'call', text: 'Caught up. He is thinking about a second location.', at: day(-20, 17), on: [{ object: 'contact', id: 'BEN' }] },
   ...[['ANA', 'BEN', 'Spouse'], ['BEN', '$rosa', 'Mother'], ['ANA', '$rosa', 'Mother-in-law', 'Daughter-in-law'], ['ANA', '$lily', 'Daughter', 'Mother'], ['BEN', '$lily', 'Daughter', 'Father'], ['$lily', '$rosa', 'Grandmother'],
     ['BEN', '$dev', 'Friend'], ['$dev', '$omar', 'Brother-in-law', 'Brother-in-law'], ['$dev', '$grace', 'Landlord', 'Tenant'], ['MAYA', 'LUIS', 'Neighbor']].map(([contact, other, what, back]) => ({ op: 'relate', contact, other, what, ...(back && { back }) })),

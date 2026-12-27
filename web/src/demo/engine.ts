@@ -10,7 +10,7 @@ type Row = Json & { id: string };
 type Touched = { tbl: string; id: string; before: Row | null; after: Row | null };
 const TBL: Record<string, string> = { contact: 'contacts', company: 'companies', deal: 'deals', task: 'tasks' };
 const ENDS = ['contact', 'company', 'deal'] as const;
-const AUTHORED = ['note', 'call', 'email', 'meeting'];
+const AUTHORED = ['note', 'call', 'email', 'meeting', 'text', 'social'], MET = AUTHORED.slice(1);
 const fail = (m: string): never => { throw new Error(m); };
 const copy = <T,>(x: T): T => (x === undefined ? x : JSON.parse(JSON.stringify(x)));
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -216,8 +216,17 @@ export function createEngine(ownerId: string) {
     if ((old?.on_date ?? null) !== on) activity('updated', title('contact', contact), null, { changes: [{ field: 'date', label: what, from: old?.on_date ?? null, to: on }] }, [{ object: 'contact', id: contact }]);
     return { date: d.id };
   }
+  // 20261227060000_messages.sql
+  function checkLog(op: Op) {
+    const kind = op.kind ?? 'note', net = op.network?.trim();
+    if (!AUTHORED.includes(kind)) fail('bad_value: kind must be note, call, email, meeting, text or social');
+    if (kind === 'social' && !net) fail('bad_value: say in "network" where the message was, such as WhatsApp');
+    if (net != null && kind !== 'social') fail('bad_value: only a social message has a network');
+    if (net?.length > 40) fail('bad_value: the name of the network is too long');
+    if (op.direction != null && !['in', 'out'].includes(op.direction)) fail('bad_value: direction is "in" (from them) or "out" (to them)');
+  }
   function touch() {
-    const met = ['call', 'email', 'meeting'], last = (id: string): string | null => { const ids = new Set(all('activity_links').filter((l) => l.object === 'contact' && l.object_id === id).map((l) => l.activity_id)); return all('activities').filter((a) => ids.has(a.id) && !a.retracted_at && (met.includes(a.kind) || (a.kind === 'task_completed' && met.includes(a.data.task_type)))).map((a) => a.at).sort().at(-1) ?? null; };
+    const last = (id: string): string | null => { const ids = new Set(all('activity_links').filter((l) => l.object === 'contact' && l.object_id === id).map((l) => l.activity_id)); return all('activities').filter((a) => ids.has(a.id) && !a.retracted_at && (MET.includes(a.kind) || (a.kind === 'task_completed' && MET.includes(a.data.task_type)))).map((a) => a.at).sort().at(-1) ?? null; };
     const day = (b: string, y: number) => (b.slice(5) === '02-29' && new Date(y, 1, 29).getMonth() !== 1 ? `${y}-02-28` : `${y}${b.slice(4)}`), year = Number(today().slice(0, 4));
     const due = live('contacts').filter((c) => c.keep_in_touch_days).map((c) => ({ c, last_at: last(c.id) })).map((x) => ({ ...x, late: Date.now() - +new Date(x.last_at ?? x.c.created_at) - x.c.keep_in_touch_days * 864e5 })).filter((x) => x.late > 0).sort((x, y) => y.late - x.late);
     const coming = live('dates').filter((d) => !db.contacts.get(d.contact_id)?.archived_at).map((d) => {
@@ -247,8 +256,8 @@ export function createEngine(ownerId: string) {
       case 'relate': case 'unrelate': return relation(op, ref);
       case 'set_date': case 'remove_date': return dateOp(op, ref);
       case 'unlink': { const l = all('links').find((x) => x[`${op.a.object}_id`] === op.a.id && x[`${op.b.object}_id`] === op.b.id) ?? fail('not_found: those records are not linked'); drop('links', l.id); return {}; }
-      case 'log': if (!op.text?.trim() && !(op.kind !== 'note' && op.outcome)) fail(`bad_value: a ${op.kind ?? 'note'} needs text`);
-        return { activity: activity(op.kind ?? 'note', op.title ?? null, op.text ?? null, copy({ outcome: op.outcome, minutes: op.minutes, source_url: op.source_url }), op.on.map((x: Json) => ({ object: x.object, id: liveId(x.object, ref(x.id)) })), op.at) };
+      case 'log': checkLog(op); if (!op.text?.trim() && !(op.kind !== 'note' && op.outcome)) fail(`bad_value: a ${op.kind ?? 'note'} needs text`);
+        return { activity: activity(op.kind ?? 'note', op.title ?? null, op.text ?? null, copy({ outcome: op.outcome, minutes: op.minutes, source_url: op.source_url, direction: op.direction, network: op.network?.trim() }), op.on.map((x: Json) => ({ object: x.object, id: liveId(x.object, ref(x.id)) })), op.at) };
       case 'retract': put('activities', { ...get('activities', op.id), retracted_at: now() }); return { activity: op.id };
       case 'complete_task': {
         const id = liveId('task', ref(op.id)); save('task', id, copy({ status: 'completed', outcome: op.outcome, next_step: op.next_step, next_date: op.next_date }), ref);
@@ -764,7 +773,7 @@ export function createEngine(ownerId: string) {
   const entry = (a: Row) => ({ id: a.id, seq: a.seq, kind: a.kind, at: a.at, title: a.title, body: a.body, data: a.data, by: a.actor, by_kind: a.actor_kind, on: all('activity_links').filter((l) => l.activity_id === a.id).map((l) => brief(l.object, l.object_id)) });
   function timeline(p: Json) {
     const ids = p.object && new Set(all('activity_links').filter((l) => l.object === p.object && l.object_id === liveId(p.object, p.id)).map((l) => l.activity_id)), lim = p.limit ?? 50;
-    const items = all('activities').filter((a) => !a.retracted_at && (ids ? ids.has(a.id) : !a.data?.import || a.kind === 'imported') && (!p.kinds || p.kinds.includes(a.kind))).sort((a, b) => (a.at === b.at ? b.seq - a.seq : a.at < b.at ? 1 : -1)).slice(0, lim).map(entry);
+    const items = all('activities').filter((a) => !a.retracted_at && (ids ? ids.has(a.id) : !a.data?.import || a.kind === 'imported') && (!p.kinds || p.kinds.includes(a.kind)) && (!p.before || a.at < p.before || (a.at === p.before && a.seq < (p.before_seq ?? 0)))).sort((a, b) => (a.at === b.at ? b.seq - a.seq : a.at < b.at ? 1 : -1)).slice(0, lim).map(entry);
     return { items, more: items.length === lim };
   }
   const reads: Record<string, (p: Json) => any> = {

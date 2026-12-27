@@ -42,7 +42,7 @@ export function Home() {
           </dl>
         </section>
         <section>
-          <h2>Recent activity</h2>
+          <h2>Recent activity <small><a href="#/activity">See all</a></small></h2>
           <ul className="timeline">{d.recent.map((a: Json) => <Entry key={a.id} a={a} />)}</ul>
           {!d.recent.length && <Empty>Nothing yet. <a href="#/contacts">Add your first contact</a></Empty>}
         </section>

@@ -1,14 +1,18 @@
-import { ArrowRightLeft, Calendar, CheckSquare, FileUp, GitMerge, Link2, Mail, Pencil, Phone, Plus, StickyNote, Trash2 } from 'lucide-react';
+import { ArrowRightLeft, Calendar, CheckSquare, FileUp, GitMerge, Link2, Mail, MessageCircle, MessageSquare, Pencil, Phone, Plus, StickyNote, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import type { Json, Obj } from '../api';
 import { type Field, hrefOf, show, useRead, when } from '../lib';
 import { By, Empty, Problem, useApp } from '../ui';
 
-const ICON: Record<string, any> = { note: StickyNote, call: Phone, email: Mail, meeting: Calendar, task_created: CheckSquare, task_completed: CheckSquare, created: Plus, updated: Pencil, stage_changed: ArrowRightLeft, linked: Link2, unlinked: Link2, merged: GitMerge, archived: Trash2, restored: Plus, imported: FileUp };
+/** What someone wrote down, as opposed to what the CRM records by itself. */
+export const SAID = ['note', 'call', 'email', 'meeting', 'text', 'social'];
+const wordFor = (a: Json) => (a.kind === 'social' ? `${a.data.network} message` : { note: 'Note', call: 'Call', email: 'Email', meeting: 'Meeting', text: 'Text message' }[a.kind as string]);
+const toward = (a: Json) => (a.data.direction ? (a.data.direction === 'in' ? 'from' : 'to') : a.kind === 'note' ? 'about' : 'with');
+const ICON: Record<string, any> = { note: StickyNote, call: Phone, email: Mail, meeting: Calendar, text: MessageSquare, social: MessageCircle, task_created: CheckSquare, task_completed: CheckSquare, created: Plus, updated: Pencil, stage_changed: ArrowRightLeft, linked: Link2, unlinked: Link2, merged: GitMerge, archived: Trash2, restored: Plus, imported: FileUp };
 
 export function Entry({ a, here }: { a: Json; here?: string }) {
-  const { schema, save } = useApp(), Icon = ICON[a.kind] ?? Pencil, authored = ['note', 'call', 'email', 'meeting'].includes(a.kind);
-  const other = (a.on as Json[]).filter((o) => o && o.id !== here), main = other[0] ?? a.on[0], title = <b>{main && !here ? <a href={hrefOf(main.object, main.id)}>{main.title}</a> : a.title}</b>;
+  const { schema, save } = useApp(), Icon = ICON[a.kind] ?? Pencil, authored = SAID.includes(a.kind);
+  const on = (a.on as Json[]).filter((o) => o && o.id !== here), main = (authored && on.find((o) => o.object === 'contact')) || (on[0] ?? a.on[0]), other = authored && !here ? on.filter((o) => o !== main) : on, title = <b>{main && !here ? <a href={hrefOf(main.object, main.id)}>{main.title}</a> : a.title}</b>;
   const val = (c: Json, v: any) => {
     const f = (Object.values(schema.fields).flat() as Field[]).find((x) => x.key === c.field);
     return v == null || (Array.isArray(v) && !v.length) ? 'empty' : f ? show(f, v, schema) || (f.type === 'record' ? 'another record' : String(v)) : String(v);
@@ -25,7 +29,8 @@ export function Entry({ a, here }: { a: Json; here?: string }) {
       case 'linked': case 'unlinked': { const [x, y] = a.data.ends; const e = (o: Json) => <a href={hrefOf(o.object, o.id)}>{o.title}</a>; return <>{e(x)} and {e(y)} were {a.kind}{a.data.what && ` (${a.data.what})`}</>; }
       case 'task_created': return <>Task added: {a.title}</>;
       case 'task_completed': return <>Task done: {a.title}{a.data.outcome && <> ({show(schema.fields.task.find((f) => f.key === 'outcome')!, a.data.outcome, schema).toLowerCase()})</>}{a.data.next_step && <>. Next: {a.data.next_step}</>}</>;
-      default: return <b>{a.title ?? { note: 'Note', call: 'Call', email: 'Email', meeting: 'Meeting' }[a.kind as string]}</b>;
+      default: return here ? <b>{a.title ?? wordFor(a)}{!a.title && a.data.direction && (a.data.direction === 'in' ? ' from them' : ' from you')}</b>
+        : <><b>{wordFor(a)}</b> {main && <>{toward(a)} {title}</>}{a.title && <>: {a.title}</>}</>;
     }
   };
   return (
@@ -45,7 +50,7 @@ export function Entry({ a, here }: { a: Json; here?: string }) {
   );
 }
 
-const TABS: [string, string[] | null][] = [['All', null], ['Notes', ['note']], ['Emails', ['email']], ['Calls', ['call']], ['Tasks', ['task_created', 'task_completed']], ['Meetings', ['meeting']]];
+const TABS: [string, string[] | null][] = [['All', null], ['Notes', ['note']], ['Emails', ['email']], ['Calls', ['call']], ['Messages', ['text', 'social']], ['Tasks', ['task_created', 'task_completed']], ['Meetings', ['meeting']]];
 export function Timeline({ object, id }: { object: Obj; id: string }) {
   const [tab, setTab] = useState(0), [limit, setLimit] = useState(30), kinds = TABS[tab][1];
   const { data, error } = useRead('timeline', { object, id, limit, ...(kinds && { kinds }) });

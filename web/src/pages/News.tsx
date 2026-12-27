@@ -3,7 +3,7 @@ import { type Json, type Obj, manage, undo } from '../api';
 import { hrefOf, low, useRead, when } from '../lib';
 import { By, FieldRow, Panel, useApp } from '../ui';
 
-const DID: Record<string, string> = { added: 'Added', changed: 'Changed', merged: 'Merged', archived: 'Archived', note: 'Note on', call: 'Call with', email: 'Email with', meeting: 'Meeting with' };
+const DID: Record<string, string> = { added: 'Added', changed: 'Changed', merged: 'Merged', archived: 'Archived', note: 'Note on', call: 'Call with', email: 'Email with', meeting: 'Meeting with', text: 'Text message with', social: 'Social media message with' };
 
 /** Everything bots saved that the owner has not looked at, and any bot that was stopped. */
 export function News() {

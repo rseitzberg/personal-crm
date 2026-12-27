@@ -182,6 +182,21 @@ test('people: related to each other, and who to keep in touch with', async ({ pa
   await box.getByRole('link', { name: 'Priya Lindqvist' }).click(); await expect(page.getByRole('heading', { name: 'Priya Lindqvist', level: 1 })).toBeVisible(); await expect(box.locator('.cards')).toContainText('Child'); await box.getByRole('button', { name: 'Remove relation with Sofia Marek' }).click(); await expect(box).toContainText('None yet');
 });
 
+test('activity: everything with everyone, by kind and by person, and logging a message', async ({ page }) => {
+  await page.getByRole('link', { name: 'See all', exact: true }).click(); await expect(page.getByRole('heading', { name: 'Activity', level: 1 })).toBeVisible();
+  const list = page.locator('main'), tab = (name: string) => page.getByRole('group', { name: 'Show' }).getByRole('button', { name, exact: true });
+  await expect(list).toContainText('WhatsApp message from Omar Haddad'); await expect(list).toContainText('Text message to Maya Okafor'); await expect(list).toContainText('Call with Rosa Whitcombe'); await expect(page.getByRole('heading', { name: 'Yesterday' })).toBeVisible();
+  await expect(list).not.toContainText('was added'); await page.getByLabel('Also show new tasks').click(); await expect(list).toContainText('was added'); await page.getByRole('button', { name: 'Show older' }).click(); await expect(list.locator('.entry').nth(60)).toBeAttached();
+  await tab('Texts').click(); await expect(list).toContainText('Can you come by at 8'); await expect(list).not.toContainText('WhatsApp'); await tab('Social media').click(); await expect(list).toContainText('Instagram message from Luis Brandt'); await expect(list).not.toContainText('Can you come by at 8');
+  await tab('All').click(); await page.getByLabel('Find a contact').fill('Omar'); await page.getByRole('button', { name: /^Omar Haddad/ }).click(); await expect(list).toContainText('fishing trip'); await expect(list).not.toContainText('Maya');
+  await list.getByRole('link', { name: 'Omar Haddad' }).first().click(); await expect(page.getByRole('heading', { name: 'Omar Haddad', level: 1 })).toBeVisible(); await page.goBack(); await expect(page.locator('.picked')).toContainText('Omar Haddad'); await page.getByRole('button', { name: 'Clear contact' }).click(); await expect(list).toContainText('Maya Okafor');
+  await page.getByRole('button', { name: 'Log something' }).click(); const d = page.getByRole('dialog'); await d.getByLabel('What was it?').selectOption('message'); await d.getByLabel('Where').selectOption('Signal'); await d.getByLabel('What it said').fill('See you at noon');
+  await d.getByRole('button', { name: 'Save' }).click(); await expect(d.getByRole('alert')).toHaveText('Pick the person first.');
+  await d.getByLabel('Find a contact').fill('Grace'); await d.getByRole('button', { name: /^Grace/ }).click(); await d.getByRole('button', { name: 'Save' }).click(); await toast(page, 'Added to the timeline'); await expect(list).toContainText('Signal message from Grace Holloway');
+  await openContact(page, 'Grace Holloway'); await expect(page.locator('.timeline')).toContainText('Signal message from them');
+  await page.getByRole('button', { name: 'Log message' }).click(); await d.getByLabel('Who wrote it?').selectOption('out'); await d.getByLabel('What it said').fill('On my way'); await d.getByRole('button', { name: 'Save' }).click(); await expect(page.locator('.timeline')).toContainText('Text message from you');
+});
+
 test('dates that matter: on Home and on a contact; and a pipeline that is not sales', async ({ page }) => {
   const touch = page.locator('section', { has: page.getByRole('heading', { name: 'Dates and keeping in touch' }) }); await expect(touch).toContainText('Wedding anniversary in 6 days');
   await openContact(page, 'Sofia Marek'); const box = page.locator('.right section', { hasText: 'Dates that matter' }); await box.getByRole('button', { name: 'Add' }).click(); await box.getByLabel('What is it?').fill('Name day'); await box.getByLabel('Date', { exact: true }).fill('2001-05-15'); await box.getByRole('button', { name: 'Save' }).click();

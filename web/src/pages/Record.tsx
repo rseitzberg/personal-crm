@@ -5,12 +5,13 @@ import { type Field, dealField, day, MANY, NAME, PLURAL, go, hrefOf, money, useR
 import { CreatePanel, Empty, FieldRow, Input, Panel, Problem, RecordPicker, Value, outgoing, useApp } from '../ui';
 import { EmailPanel } from './Emails';
 import { TaskRow } from './Tasks';
+import { Log, type LogKind } from './Log';
 import { Timeline } from './Timeline';
 
 const ENDS: Obj[] = ['contact', 'company', 'deal'];
 export function RecordPage({ object, id }: { object: Obj; id: string }) {
   const { data, error } = useRead('record', { object, id }), { schema, save } = useApp();
-  const [full, setFull] = useState(false), [doing, setDoing] = useState<'note' | 'call' | 'email' | 'meeting' | 'task' | 'plan' | 'merge' | 'write' | null>(null);
+  const [full, setFull] = useState(false), [doing, setDoing] = useState<LogKind | 'task' | 'plan' | 'merge' | 'write' | null>(null);
   if (!data) return <Problem text={error} />;
   const r = data.record as Json, rid = r.id as string;
   const pipe = object === 'deal' ? schema.pipelines.find((p) => p.id === r.pipeline_id) : undefined;
@@ -30,7 +31,7 @@ export function RecordPage({ object, id }: { object: Obj; id: string }) {
             {r.phone && <a className="button" href={`tel:${r.phone.replace(/[^\d+]/g, '')}`}>Call</a>}
             {object === 'contact' && r.email && !r.archived_at && <button onClick={() => setDoing('write')}>Write email</button>}
             <button onClick={() => setDoing('note')}>Add note</button><button onClick={() => setDoing('task')}>Add task</button><button onClick={() => setDoing('plan')}>Plan meeting</button>
-            <button onClick={() => setDoing('call')}>Log call</button><button onClick={() => setDoing('email')}>Log email</button><button onClick={() => setDoing('meeting')}>Log meeting</button>
+            <button onClick={() => setDoing('call')}>Log call</button><button onClick={() => setDoing('message')}>Log message</button><button onClick={() => setDoing('email')}>Log email</button><button onClick={() => setDoing('meeting')}>Log meeting</button>
           </div>
           <dl className="props">{fields.map((f) => <Prop key={f.key} f={f} object={object} r={r} />)}</dl>
           <div className="actions">
@@ -128,27 +129,6 @@ function Relations({ id, title, list }: { id: string; title: string; list: Json[
         <button className="icon" aria-label={`Remove relation with ${x.title}`} title="Remove" onClick={() => void save([{ op: 'unrelate', contact: id, other: x.id }], 'Removed')}><X size={16} /></button></li>)}</ul>
       {!list.length && !adding && <Empty>None yet.</Empty>}
     </section>
-  );
-}
-
-function Log({ kind, on, links, onClose }: { kind: 'note' | 'call' | 'email' | 'meeting'; on: { object: Obj; id: string }; links: Json[]; onClose: () => void }) {
-  const { save, schema } = useApp(), [text, setText] = useState(''), [title, setTitle] = useState(''), [outcome, setOutcome] = useState(''), [at, setAt] = useState<string | null>(null), [also, setAlso] = useState<string[]>([]);
-  const f = schema.fields.task.find((x) => x.key === 'outcome')!;
-  return (
-    <Panel title={{ note: 'Add note', call: 'Log call', email: 'Log email', meeting: 'Log meeting' }[kind]} onClose={onClose}>
-      <form onSubmit={async (e) => {
-        e.preventDefault();
-        const to = [on, ...links.filter((l) => also.includes(l.id)).map((l) => ({ object: l.object, id: l.id }))];
-        if (await save([{ op: 'log', kind, text, on: to, ...(title && { title }), ...(outcome && { outcome }), ...(at && { at }) }], 'Added to the timeline')) onClose();
-      }}>
-        {(kind === 'email' || kind === 'meeting') && <FieldRow field={{ label: kind === 'email' ? 'Subject' : 'Title' }}>{(i) => <input id={i} value={title} onChange={(e) => setTitle(e.target.value)} />}</FieldRow>}
-        <FieldRow field={{ label: kind === 'note' ? 'Note' : 'What happened' }}>{(i) => <textarea id={i} rows={6} autoFocus value={text} onChange={(e) => setText(e.target.value)} />}</FieldRow>
-        {kind === 'call' && <FieldRow field={f}>{(i) => <Input id={i} field={f} value={outcome} onChange={(x) => setOutcome(x ?? '')} />}</FieldRow>}
-        {kind !== 'note' && <FieldRow field={{ label: 'When (now, if left empty)' }}>{(i) => <Input id={i} field={{ ...f, type: 'datetime' }} value={at} onChange={setAt} />}</FieldRow>}
-        {links.length > 0 && <fieldset><legend>Also show it on</legend>{links.map((l) => <label key={l.id} className="check"><input type="checkbox" checked={also.includes(l.id)} onChange={(e) => setAlso(e.target.checked ? [...also, l.id] : also.filter((x) => x !== l.id))} /> {l.title}</label>)}</fieldset>}
-        <footer><button className="main">Save</button><button type="button" onClick={onClose}>Cancel</button></footer>
-      </form>
-    </Panel>
   );
 }
 
