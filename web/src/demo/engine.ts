@@ -4,6 +4,7 @@
 import type { Json, Obj, Op } from '../api';
 import importSql from '../../../supabase/migrations/20261226220150_import_and_segments.sql?raw';
 import tablesSql from '../../../supabase/migrations/20261226220000_tables.sql?raw';
+import touchSql from '../../../supabase/migrations/20261226220700_keeping_in_touch.sql?raw';
 
 type Row = Json & { id: string };
 type Touched = { tbl: string; id: string; before: Row | null; after: Row | null };
@@ -24,12 +25,14 @@ const today = (plus = 0) => { const d = new Date(); d.setDate(d.getDate() + plus
 
 /** Which field a heading means, from the migration for the same reason. */
 const HEADS = Object.fromEntries(['person', 'firm'].map((n) => [n, JSON.parse(importSql.match(new RegExp(`${n} jsonb := '({[^']*})'`))![1])])) as Record<string, Record<string, string>>;
+/** The other side of a relation: a mother's other side is a child. */
+const BACKS = JSON.parse(touchSql.match(/backs jsonb := '({[^']*})'/)![1]) as Record<string, string>;
 /** The built-in fields, read from the migration so that there is one list. */
-const builtIn = () => [...tablesSql.matchAll(/^\s*\('(contact|company|deal|task)','(\w+)','((?:[^']|'')*)','(\w+)',(\d+),'(\[.*?\])',(true|false),(true|false)\)/gm)]
+const builtIn = () => [...`${tablesSql}\n${touchSql}`.matchAll(/^\s*\('(contact|company|deal|task)','(\w+)','((?:[^']|'')*)','(\w+)',(\d+),'(\[.*?\])',(true|false),(true|false)\)/gm)]
   .map(([, object, key, label, type, position, options, , ro]) => ({ id: uuid(), object, key, label: label.replaceAll("''", "'"), type, position: +position, options: JSON.parse(options), standard: true, read_only: ro === 'true', archived_at: null }));
 
 export function createEngine(ownerId: string) {
-  const db: Record<string, Map<string, Row>> = Object.fromEntries(['contacts', 'companies', 'deals', 'tasks', 'links', 'fields', 'pipelines', 'stages', 'activities', 'activity_links', 'views', 'bots', 'segments', 'segment_members', 'workflows', 'templates', 'emails', 'email_people', 'booking_pages'].map((t) => [t, new Map()]));
+  const db: Record<string, Map<string, Row>> = Object.fromEntries(['contacts', 'companies', 'deals', 'tasks', 'links', 'fields', 'pipelines', 'stages', 'activities', 'activity_links', 'views', 'bots', 'segments', 'segment_members', 'workflows', 'templates', 'emails', 'email_people', 'booking_pages', 'relations'].map((t) => [t, new Map()]));
   const settings: Json = { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago', currency: 'USD', bulk_limit: 10, approval: { details: 'auto', notes: 'auto', tasks: 'auto', links: 'auto', structure: 'auto' }, names: {} };
   const changes: Json[] = [];
   let log: Touched[] | null = null, who = { kind: 'owner', name: 'You' }, seq = 0, quiet = false, importing = '', deciding = '';
@@ -127,6 +130,7 @@ export function createEngine(ownerId: string) {
     const row: Row = cur ? { ...cur, ...std, custom: { ...cur.custom, ...custom } } : { id: uuid(), ...blank, ...(o === 'task' && { task_type: 'todo', priority: 'normal', status: 'pending', assigned_to: ownerId, ...(who.kind !== 'owner' && { source_agent: who.name }) }), ...(o === 'deal' && { currency: settings.currency }),
       ...Object.fromEntries(Object.entries(std).filter(([, v]) => v != null)), custom, created_by: who.name, created_at: now(), updated_at: now(), archived_at: null, merged_into: null };
     for (const [k, v] of Object.entries(row.custom)) if (v == null) delete row.custom[k];
+    if (o === 'contact' && row.keep_in_touch_days != null && !(row.keep_in_touch_days >= 1 && row.keep_in_touch_days <= 3650)) fail('bad_value: keep in touch every 1 to 3650 days');
     if (o === 'contact' && ![row.first_name, row.last_name, row.email, row.phone].some(Boolean)) fail('bad_value: a contact needs a name, an email or a phone');
     if ((o === 'company' || o === 'deal') && !row.name) fail('bad_value: it needs a name');
     if (o === 'company' && row.domain && live('companies').some((c) => c.id !== row.id && c.domain === row.domain)) fail('taken: another company already has that domain; use upsert to update it');
@@ -181,7 +185,31 @@ export function createEngine(ownerId: string) {
     for (const x of all('tasks').filter((z) => z[col] === lose)) put('tasks', { ...x, [col]: keep });
     for (const x of all('activity_links').filter((z) => z.object === o && z.object_id === lose)) put('activity_links', { ...x, id: uuid(), object_id: keep });
     for (const x of all('segment_members').filter((z) => z.record_id === lose)) join(x.segment_id, keep);
+    if (o === 'contact') for (const x of live('relations').filter((z) => [z.contact_id, z.other_id].includes(lose))) {
+      const other = x.contact_id === lose ? x.other_id : x.contact_id;
+      put('relations', other === keep || pairOf(keep, other) ? { ...x, archived_at: now() } : { ...x, contact_id: x.contact_id === lose ? keep : x.contact_id, other_id: x.other_id === lose ? keep : x.other_id });
+    }
     quiet = was; activity('merged', title(o, keep), null, { object: o, from: name, from_id: lose }, [{ object: o, id: keep }]);
+  }
+
+  // ------------------------------------------------------------ how people are related: 20261226220700_keeping_in_touch.sql
+  const pairOf = (a: string, b: string) => live('relations').find((r) => (r.contact_id === a && r.other_id === b) || (r.contact_id === b && r.other_id === a));
+  function relation(op: Op, ref: (x: any) => any): Json {
+    const a = liveId('contact', ref(op.contact)), b = liveId('contact', ref(op.other)), old = pairOf(a, b), ends = [brief('contact', a)!, brief('contact', b)!], what = op.what?.trim(), back = op.back?.trim() || BACKS[what?.toLowerCase()] || null;
+    if (a === b) fail('bad_link: pick two different people');
+    if (op.op === 'unrelate') { if (!old) fail('not_found: those two are not related here'); put('relations', { ...old!, archived_at: now() } as Row); activity('unlinked', null, null, { ends }, ends); return { relation: old!.id }; }
+    if (!what || what.length > 60 || (back?.length ?? 0) > 60) fail('bad_value: say in "what" who the other person is to them, such as "Sister"');
+    const r = put('relations', { ...(old ?? { id: uuid(), created_by: who.name, created_at: now(), archived_at: null }), contact_id: a, other_id: b, what, back } as Row);
+    if (!old) activity('linked', null, null, { ends, what }, ends);
+    return { relation: r.id };
+  }
+  const relationsOf = (id: string) => live('relations').filter((r) => [r.contact_id, r.other_id].includes(id)).map((r) => { const mine = r.contact_id === id, o = mine ? r.other_id : r.contact_id; return { id: o, title: title('contact', o), is: mine ? r.what : r.back ?? `${r.what} of` }; }).filter((x) => !db.contacts.get(x.id)?.archived_at).sort((x, y) => (x.title!.toLowerCase() < y.title!.toLowerCase() ? -1 : 1));
+  function touch() {
+    const met = ['call', 'email', 'meeting'], last = (id: string): string | null => { const ids = new Set(all('activity_links').filter((l) => l.object === 'contact' && l.object_id === id).map((l) => l.activity_id)); return all('activities').filter((a) => ids.has(a.id) && !a.retracted_at && (met.includes(a.kind) || (a.kind === 'task_completed' && met.includes(a.data.task_type)))).map((a) => a.at).sort().at(-1) ?? null; };
+    const day = (b: string, y: number) => (b.slice(5) === '02-29' && new Date(y, 1, 29).getMonth() !== 1 ? `${y}-02-28` : `${y}${b.slice(4)}`), year = Number(today().slice(0, 4));
+    const due = live('contacts').filter((c) => c.keep_in_touch_days).map((c) => ({ c, last_at: last(c.id) })).map((x) => ({ ...x, late: Date.now() - +new Date(x.last_at ?? x.c.created_at) - x.c.keep_in_touch_days * 864e5 })).filter((x) => x.late > 0).sort((x, y) => y.late - x.late);
+    return { birthdays: live('contacts').filter((c) => c.birthday).map((c) => { const y = day(c.birthday, year) < today() ? year + 1 : year; return { id: c.id, title: title('contact', c.id), phone: c.phone ?? null, on: day(c.birthday, y), turns: y - Number(c.birthday.slice(0, 4)) }; }).filter((x) => x.on <= today(14)).sort((x, y) => (x.on < y.on ? -1 : 1)),
+      due_total: due.length, due: due.slice(0, 20).map(({ c, last_at }) => ({ id: c.id, title: title('contact', c.id), phone: c.phone ?? null, every: c.keep_in_touch_days, last_at })) };
   }
 
   // ------------------------------------------------------------ operations
@@ -199,6 +227,7 @@ export function createEngine(ownerId: string) {
       case 'restore': { const id = liveId(o, op.id); put(TBL[o], { ...get(TBL[o], id), archived_at: null }); return { object: o, id }; }
       case 'merge': merge(o, liveId(o, op.keep), liveId(o, op.lose)); return { object: o, id: op.keep };
       case 'link': setLink({ object: op.a.object, id: liveId(op.a.object, ref(op.a.id)) }, { object: op.b.object, id: liveId(op.b.object, ref(op.b.id)) }, op.primary ?? null); return {};
+      case 'relate': case 'unrelate': return relation(op, ref);
       case 'unlink': { const l = all('links').find((x) => x[`${op.a.object}_id`] === op.a.id && x[`${op.b.object}_id`] === op.b.id) ?? fail('not_found: those records are not linked'); drop('links', l.id); return {}; }
       case 'log': if (!op.text?.trim() && !(op.kind !== 'note' && op.outcome)) fail(`bad_value: a ${op.kind ?? 'note'} needs text`);
         return { activity: activity(op.kind ?? 'note', op.title ?? null, op.text ?? null, copy({ outcome: op.outcome, minutes: op.minutes, source_url: op.source_url }), op.on.map((x: Json) => ({ object: x.object, id: liveId(x.object, ref(x.id)) })), op.at) };
@@ -589,7 +618,7 @@ export function createEngine(ownerId: string) {
       return copy({ import_id: importing, segment_id: sid || undefined, ...s });
     } finally { importing = ''; }
   }
-  const classOf = (op: Op) => (op.op === 'import' ? 'details' : ['create', 'update', 'upsert'].includes(op.op) ? (op.object === 'task' ? 'tasks' : 'details') : op.op === 'log' ? 'notes' : op.op === 'complete_task' ? 'tasks' : /^(un)?link$/.test(op.op) ? 'links' : op.op === 'merge' ? 'merge' : op.op === 'start_workflow' ? 'automation' : op.op === 'approve_email' ? 'send' : op.op === 'open_booking_page' ? 'public' : op.op === 'mark_sent' ? 'notes' : /^archive|^retract/.test(op.op) ? 'delete' : op.op === 'restore' ? 'details' : 'structure');
+  const classOf = (op: Op) => (op.op === 'import' ? 'details' : ['create', 'update', 'upsert'].includes(op.op) ? (op.object === 'task' ? 'tasks' : 'details') : op.op === 'log' ? 'notes' : op.op === 'complete_task' ? 'tasks' : /^(un)?(link|relate)$/.test(op.op) ? 'links' : op.op === 'merge' ? 'merge' : op.op === 'start_workflow' ? 'automation' : op.op === 'approve_email' ? 'send' : op.op === 'open_booking_page' ? 'public' : op.op === 'mark_sent' ? 'notes' : /^archive|^retract/.test(op.op) ? 'delete' : op.op === 'restore' ? 'details' : 'structure');
   const takeBack = (rows: Touched[]) => { for (const r of [...rows].reverse()) if (r.before) db[r.tbl].set(r.id, r.before); else db[r.tbl].delete(r.id); };
   /** Runs all steps or none, and says which rows they touched. */
   function run(ops: Op[], keep = true): { results: Json[]; rows: Touched[] } {
@@ -747,7 +776,7 @@ export function createEngine(ownerId: string) {
     record: (p) => {
       const o = p.object, id = liveId(o, p.id), r = db[TBL[o]].get(id)!;
       const links = o === 'task' ? [] : ENDS.filter((e) => e !== o).flatMap((e) => neighbours(o, id, e).map((x: Row) => ({ object: e, id: x.id, title: title(e, x.id), primary: all('links').some((l) => l.is_primary && l[`${o}_id`] === id && l[`${e}_id`] === x.id), info: { ...x, stage: db.stages.get(x.stage_id)?.name } })));
-      return { object: o, record: out(o, r), moved: id !== p.id, links, segments: live('segments').filter((s) => s.object === o && passes(o, r, { segment: s.id })).map(({ id: sid, name, kind }) => ({ id: sid, name, kind })), open_tasks: o === 'task' ? null : list({ object: 'task', filter: { and: [{ field: `${o}_id`, value: id }, { field: 'status', op: 'neq', value: 'completed' }] } }).rows };
+      return { object: o, record: out(o, r), moved: id !== p.id, links, ...(o === 'contact' && { relations: relationsOf(id) }), segments: live('segments').filter((s) => s.object === o && passes(o, r, { segment: s.id })).map(({ id: sid, name, kind }) => ({ id: sid, name, kind })), open_tasks: o === 'task' ? null : list({ object: 'task', filter: { and: [{ field: `${o}_id`, value: id }, { field: 'status', op: 'neq', value: 'completed' }] } }).rows };
     },
     search: (p) => (p.q?.trim() ? Object.keys(TBL).flatMap((o) => list({ object: o, q: p.q, limit: 6 }).rows.map((x) => ({ object: o, id: x.id, title: x.title_, detail: o === 'contact' ? x.email ?? x.phone : o === 'company' ? x.domain : o === 'deal' ? x.links_.stage : x.status }))) : []),
     board: (p) => {
@@ -763,7 +792,7 @@ export function createEngine(ownerId: string) {
       const due = live('tasks').filter((t) => t.due_at && t.due_at >= since(30) && t.due_at <= now()), done = due.filter((t) => t.status === 'completed'), rate = (a: number, b: number) => (b ? a / b : null);
       const groups = new Map<string, Json>();
       for (const d of openDeals) { const s = db.stages.get(d.stage_id)!, p = db.pipelines.get(d.pipeline_id)!, k = `${p.position}|${pad(s.position)}|${d.currency}`, g = groups.get(k) ?? { pipeline: p.name, stage: s.name, currency: d.currency, deals: 0, value: 0 }; g.deals++; g.value += d.amount ?? 0; groups.set(k, g); }
-      return { date: today(), tasks: list({ object: 'task', limit: 20, filter: { and: [{ field: 'due_at', op: 'lte', value: today() }, { or: [{ field: 'status', value: 'pending' }, { and: [{ field: 'status', value: 'snoozed' }, { field: 'snoozed_until', op: 'past' }] }] }] } }),
+      return { date: today(), touch: touch(), tasks: list({ object: 'task', limit: 20, filter: { and: [{ field: 'due_at', op: 'lte', value: today() }, { or: [{ field: 'status', value: 'pending' }, { and: [{ field: 'status', value: 'snoozed' }, { field: 'snoozed_until', op: 'past' }] }] }] } }),
         overdue: live('tasks').filter((t) => t.status === 'pending' && t.due_at && localDay(new Date(t.due_at)) < today()).length, pipeline: [...groups].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, g]) => g),
         attention: openDeals.filter((d) => d.close_date && d.close_date < today()).map((d) => ({ id: d.id, title: d.name, close_date: d.close_date, why: 'past_close_date' })), recent: timeline({ limit: 15 }).items,
         reports: { conversion: { won: won.length, lost: closed.length - won.length, rate: rate(won.length, closed.length) }, velocity: { average_days: won.length ? Math.round((won.reduce((n, d) => n + (+new Date(d.closed_at) - +new Date(d.created_at)) / 864e5, 0) / won.length) * 10) / 10 : null }, task_completion: { due: due.length, completed: done.length, rate: rate(done.length, due.length) } },

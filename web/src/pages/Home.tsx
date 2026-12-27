@@ -2,6 +2,7 @@ import type { Json } from '../api';
 import { MANY, day, low, money, useRead } from '../lib';
 import { Empty, Problem } from '../ui';
 import { News } from './News';
+import { Touch } from './Touch';
 import { TaskRow } from './Tasks';
 import { Entry } from './Timeline';
 
@@ -22,6 +23,7 @@ export function Home() {
           {!d.tasks.rows.length && <Empty>Nothing due. <a href="#/tasks">See all tasks</a></Empty>}
           {d.tasks.total > d.tasks.rows.length && <a href="#/tasks">See all {d.tasks.total}</a>}
         </section>
+        <Touch t={d.touch} />
         <section>
           <h2>Open {low('deal', true)}</h2>
           {pipes.map((p) => <div key={p}>{pipes.length > 1 && <h3>{p}</h3>}<table className="bars"><tbody>{lines.filter((l) => l.pipeline === p).map((l) => (

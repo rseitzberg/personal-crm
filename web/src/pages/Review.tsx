@@ -9,7 +9,7 @@ import { By, Empty, FieldRow, Panel, Problem, useApp } from '../ui';
 
 const WAITS: Record<string, string> = { merge: 'merges records', delete: 'removes something', big_batch: 'a big batch', loop: 'repeats itself', looks_wrong: 'looks wrong', details: 'changes details', notes: 'adds notes', tasks: 'changes tasks', links: 'changes links', structure: 'changes fields, pipelines, segments, workflows or emails', automation: 'starts a workflow', send: 'approves an email', public: 'opens a page to the public' };
 const HIDE = new Set(['id', 'created_at', 'updated_at', 'created_by', 'archived_at', 'merged_into', 'custom', 'stage_since', 'closed_at', 'completed_at', 'source_agent', 'source_ref', 'currency', 'change_id', 'seq', 'recorded_at', 'actor', 'actor_kind', 'data', 'retracted_at', 'position', 'standard', 'read_only', 'owner_id', 'assigned_to', 'active_since', 'trigger', 'steps', 'why', 'again', 'people', 'segments', 'state', 'approved_at']);
-const WORD: Record<string, string> = { workflows: 'workflow', emails: 'email', templates: 'email template', booking_pages: 'booking page', links: 'link', fields: 'field', pipelines: 'pipeline', stages: 'stage', activities: 'timeline entry', segments: 'segment', segment_members: 'segment member' };
+const WORD: Record<string, string> = { workflows: 'workflow', emails: 'email', templates: 'email template', booking_pages: 'booking page', relations: 'relation', links: 'link', fields: 'field', pipelines: 'pipeline', stages: 'stage', activities: 'timeline entry', segments: 'segment', segment_members: 'segment member' };
 
 /** What one row of the database looked like before and after, in words. */
 function Row({ r }: { r: Json }) {

@@ -173,6 +173,13 @@ test('meetings: plan one, make a booking page, open it, and book as a visitor', 
   await page.getByRole('link', { name: 'Back to the CRM' }).click(); await expect(card).toContainText('1 booked'); await go(page, '/meetings'); await expect(page.locator('main')).toContainText('Roof check with Omar Reyes'); await openContact(page, 'Omar Reyes');
 });
 
+test('people: related to each other, and who to keep in touch with', async ({ page }) => {
+  const touch = page.locator('section', { has: page.getByRole('heading', { name: 'Keep in touch' }) }); await expect(touch).toContainText('Ana Whitcombe'); await expect(touch).toContainText('turns'); await expect(touch).toContainText('planned every 14 days');
+  await openContact(page, 'Sofia Marek'); const box = page.locator('.right section', { hasText: 'Related people' }); await box.getByRole('button', { name: 'Add' }).click(); await box.getByRole('searchbox').fill('priya'); await box.getByRole('button', { name: /Priya Lindqvist/ }).click();
+  await box.getByLabel("Priya Lindqvist is Sofia Marek's").fill('Mother'); await box.getByRole('button', { name: 'Save' }).click(); await expect(box.locator('.cards')).toContainText('Mother');
+  await box.getByRole('link', { name: 'Priya Lindqvist' }).click(); await expect(page.getByRole('heading', { name: 'Priya Lindqvist', level: 1 })).toBeVisible(); await expect(box.locator('.cards')).toContainText('Child'); await box.getByRole('button', { name: 'Remove relation with Sofia Marek' }).click(); await expect(box).toContainText('None yet');
+});
+
 test('emails: from a template, preview, approve, mark as sent', async ({ page }) => {
   await go(page, '/emails/templates'); await page.getByRole('button', { name: 'New template' }).click(); const d = page.getByRole('dialog');
   await d.getByLabel('Name', { exact: true }).fill('Price list'); await d.getByLabel('Subject', { exact: true }).fill('Prices for '); await d.getByLabel('Add a field to the subject').selectOption('company.name'); await expect(d.getByLabel('Subject', { exact: true })).toHaveValue('Prices for {{company.name}}');

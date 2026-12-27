@@ -22,7 +22,7 @@ export function Entry({ a, here }: { a: Json; here?: string }) {
       case 'stage_changed': return <>{!here && <>{title} </>}moved from <i>{a.data.from}</i> to <i>{a.data.to}</i></>;
       case 'imported': return <>Import finished: <a href="#/import">{a.title}</a>. {a.data.created} added, {a.data.updated} updated{a.data.failed > 0 && `, ${a.data.failed} left out`}</>;
       case 'merged': return <>{a.data.from} was merged into {title}</>;
-      case 'linked': case 'unlinked': { const [x, y] = a.data.ends; const e = (o: Json) => <a href={hrefOf(o.object, o.id)}>{o.title}</a>; return <>{e(x)} and {e(y)} were {a.kind}</>; }
+      case 'linked': case 'unlinked': { const [x, y] = a.data.ends; const e = (o: Json) => <a href={hrefOf(o.object, o.id)}>{o.title}</a>; return <>{e(x)} and {e(y)} were {a.kind}{a.data.what && ` (${a.data.what})`}</>; }
       case 'task_created': return <>Task added: {a.title}</>;
       case 'task_completed': return <>Task done: {a.title}{a.data.outcome && <> ({show(schema.fields.task.find((f) => f.key === 'outcome')!, a.data.outcome, schema).toLowerCase()})</>}{a.data.next_step && <>. Next: {a.data.next_step}</>}</>;
       default: return <b>{a.title ?? { note: 'Note', call: 'Call', email: 'Email', meeting: 'Meeting' }[a.kind as string]}</b>;

@@ -108,6 +108,23 @@ test('booking pages offer the same times and make the same meetings', async () =
   expect(await booked(async (fn, a) => demo.call(fn, a))).toEqual(await booked(real));
 }, 60_000);
 
+async function circle(call: Call) {
+  const seen: any[] = [], write = (ops: object[]) => call('write', { ops, meta: {} }), read = (action: string, args: object = {}) => call('read', { action, args }), no = (p: Promise<any>) => p.then(() => 'let in', (e: Error) => e.message.replace(/^step \d+: /, '').split(':')[0]);
+  const ago = (n: number) => new Date(Date.now() - n * 864e5).toISOString(), rel = (contact: string, other: string, what: string, back?: string) => ({ op: 'relate', contact, other, what, back });
+  const [ada, bo, cy] = (await write(['Ada', 'Bo', 'Cy'].map((first_name, i) => ({ op: 'create', object: 'contact', values: { first_name, keep_in_touch_days: 10 * (i + 1), birthday: `1980${ago(-i - 1).slice(4, 10)}` } })))).results.map((r: any) => r.id);
+  const family = async () => Promise.all([ada, bo, cy].map(async (id) => (await read('record', { object: 'contact', id })).relations.map((r: any) => [r.title, r.is]))), touch = async () => { const t = (await read('dashboard')).touch; return { ...t, birthdays: t.birthdays.map((b: any) => ({ ...b, id: 0 })), due: t.due.map((d: any) => [d.title, d.every, !!d.last_at]) }; };
+  await write([rel(ada, bo, 'mother'), rel(bo, cy, 'Coach')]); seen.push(await family(), await touch()); await write([rel(bo, ada, 'Neighbor', 'Neighbor')]); seen.push(await family());
+  await write([{ op: 'log', kind: 'call', text: 'x', on: [{ object: 'contact', id: ada }, { object: 'contact', id: bo }], at: ago(25) }, { op: 'log', kind: 'note', text: 'x', on: [{ object: 'contact', id: ada }] }]); seen.push(await touch());
+  seen.push(await no(write([rel(ada, ada, 'x')])), await no(write([rel(ada, bo, '')])), await no(write([{ op: 'unrelate', contact: ada, other: cy }])), await no(write([{ op: 'update', object: 'contact', id: ada, values: { keep_in_touch_days: 0 } }])));
+  const m = await write([{ op: 'merge', object: 'contact', keep: ada, lose: bo }]); seen.push(await family(), (await touch()).due); await call('undo', { id: m.review_id }); seen.push(await family());
+  await write([{ op: 'unrelate', contact: cy, other: bo }]); seen.push(await family(), (await read('timeline', { object: 'contact', id: cy })).items.map((i: any) => i.kind).sort());
+  return JSON.parse(JSON.stringify(seen));
+}
+test('relations, birthdays and keeping in touch answer as the database does', async () => {
+  const crm = await freshCrm(), demo = createEngine(OWNER), real: Call = async (fn, a: any) => (fn === 'read' ? crm.read(a.action, a.args) : fn === 'undo' ? crm.undo(a.id) : crm.write(a.ops, a.meta));
+  expect(await circle(async (fn, a) => demo.call(fn, a))).toEqual(await circle(real));
+}, 60_000);
+
 test('the demo takes 2000 rows without freezing the page for long', () => {
   const demo = createEngine(OWNER), rows = Array.from({ length: 2000 }, (_, i) => [`F${i}`, `p${i}@x.example`, `Firm ${i % 50}`]);
   expect(demo.call('write', { ops: [{ op: 'import', columns: ['First name', 'Email', 'Company'], rows }] }).results[0]).toMatchObject({ contacts_created: 2000, companies_created: 50 });

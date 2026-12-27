@@ -33,7 +33,7 @@ Updated 2026-12-26. The full plan with later phases lives in the owner's plan do
 
 ## Done
 
-Spec sections 2 to 5, workflows (section 7, except sending and webhooks), and the bot connection from section 1: records, custom fields, links with a primary, permanent timeline, tables with filters and saved views, record pages, tasks, deals board, dashboard with reports, import from CSV with column matching and a check before saving, segments (fixed and self-updating), review with edit, approve, reject and undo, settings, sign-in with a second step, news on Home about everything bots saved (look, undo, send back), a guard that stops a bot stuck in a loop, workflows with triggers, waits, branches and hand-offs to a bot, changeable names, and email templates and drafts (section 6) to one person or many, with a preview for each person and the owner's approval. The owner sends them from their own mail app. Meetings and booking pages work too (also section 6, except calendar sync and reminders).
+Spec sections 2 to 5, workflows (section 7, except sending and webhooks), and the bot connection from section 1: records, custom fields, links with a primary, permanent timeline, tables with filters and saved views, record pages, tasks, deals board, dashboard with reports, import from CSV with column matching and a check before saving, segments (fixed and self-updating), review with edit, approve, reject and undo, settings, sign-in with a second step, news on Home about everything bots saved (look, undo, send back), a guard that stops a bot stuck in a loop, workflows with triggers, waits, branches and hand-offs to a bot, changeable names, and email templates and drafts (section 6) to one person or many, with a preview for each person and the owner's approval. The owner sends them from their own mail app. Meetings and booking pages work too (also section 6, except calendar sync and reminders). For the personal side: how people are related, birthdays, and how often to be in touch, shown on Home.
 
 ## Next
 
@@ -42,7 +42,7 @@ Spec sections 2 to 5, workflows (section 7, except sending and webhooks), and th
 3. A timer for waiting workflow steps, and webhooks. Both come with hosting.
 4. More people: invitations, roles, teams.
 
-**To think about, from the owner:** what else a CRM for both personal and business life needs. For example: a second pipeline or another word for deals that are not sales, dates that matter (birthdays), how someone is related, and a "keep in touch every so often" reminder.
+**To think about, from the owner:** what else a CRM for both personal and business life needs. Built so far: changeable names, birthdays, how people are related, and "keep in touch every so often". Still open: a second pipeline or another word for deals that are not sales, and other dates that matter.
 
 No real contacts go in before hosting has passed its lock test and a restore test.
 
