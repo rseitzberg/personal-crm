@@ -45,7 +45,7 @@ Needs `main` to hold this file. In the [Cloudflare dashboard](https://dash.cloud
 
 1. Have the demo on GitHub Pages, following `main` (below).
 2. Turn off automatic builds from `main` for the Worker behind `crm.`.
-3. Make a release publish it instead: a workflow whose job names the environment `personal`, so it waits for the owner's approval on GitHub. It then applies the migrations, deploys the bot function and publishes the site, in that order.
+3. Make a release publish it instead: a workflow whose job names the environment `personal`, so it waits for the owner's approval on GitHub. It then applies the migrations, deploys the two functions and publishes the site, in that order.
 4. Merge something small and check that `crm.` did not change.
 
 ## The demo site on GitHub Pages
@@ -80,16 +80,17 @@ Once, by the owner:
 5. Only after that has passed, **Supabase**, API settings, Exposed schemas: **add** `crm_api` and keep everything that is there. (Before the schema exists, this stops the API of the whole project.)
 6. The version on this database asks for a sign-in, so it does not replace the open one: the **Demo site** workflow gets a second build with this project's address and publishable key, under its own path. Not built yet.
 
-Bots cannot connect to this copy yet: that needs the edge function `crm`, which only someone with rights to the whole project can deploy.
+Bots cannot connect to this copy yet, and nobody can finish signing in: that needs the edge functions `crm` and `crm-key`, which only someone with rights to the whole project can deploy.
 
 ## Later: switch it to the real CRM
 
 Waits for the owner's choice of database project (see Open in [PLAN.md](PLAN.md)), and for the lock and restore tests.
 
-1. Create or choose the project. Its admin runs `supabase/roles.sql` once; `DATABASE_URL=... scripts/apply.sh` then applies the migrations. Never `supabase db push`. Deploy the edge function `crm`.
+1. Create or choose the project. Its admin runs `supabase/roles.sql` once; `DATABASE_URL=... scripts/apply.sh` then applies the migrations. Never `supabase db push`. Deploy the edge functions `crm` and `crm-key`.
 2. Only after step 1, add `crm_api` to the exposed schemas. If the schema does not exist yet, the project's whole API stops with error 503 (reported by the Quorumplane side). For the same reason, take it off the list before you ever drop it.
-   - **Our own project:** also turn sign-ups off, turn authenticator apps on, set the site address, and expose nothing else we do not use.
-   - **A project shared with another app:** keep everything already on the list. Sign-ups, the site address, keys and all other settings belong to that app; ask its owner. We need authenticator apps on.
+   - **Our own project:** also turn sign-ups off, set the site address, and expose nothing else we do not use.
+   - **A project shared with another app:** keep everything already on the list. Sign-ups, the site address, keys and all other settings belong to that app; ask its owner.
 3. Add the owner's login and make it the owner (README).
 4. In Cloudflare: the `crm` Worker, Settings, Build, build variables. Change `CRM_SITE` to the project address and the publishable key with a space between them, then publish it with a release. The four steps above come first.
 5. Open the address in a private tab: only the sign-in form should show.
+6. The owner signs in and does the key setup at that address, before any contact goes in: [SIGN-IN.md](SIGN-IN.md).

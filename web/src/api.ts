@@ -3,16 +3,18 @@
 export type Json = Record<string, any>;
 export type Obj = 'contact' | 'company' | 'deal' | 'task';
 export type Op = Json & { op: string };
-export type Session = { state: 'out' | 'second-step' | 'in' };
+/** 'setup': the password is right, but no security keys are set up yet. 'key': waiting for one. */
+export type Session = { state: 'out' | 'setup' | 'key' | 'in' };
 
 export interface Backend {
   demo: boolean;
   session(): Promise<Session>;
   rpc(fn: 'read' | 'write' | 'decide' | 'undo' | 'manage' | 'tick' | 'book', args: Json): Promise<any>;
   signIn?(email: string, password: string): Promise<void>;
-  /** The authenticator app step: starts enrolment if there is no app yet. */
-  secondStep?(): Promise<{ factorId: string; qr?: string; secret?: string }>;
-  verify?(factorId: string, code: string): Promise<void>;
+  /** The owner's security keys: what is set up, and changes to it. */
+  keys?(action: string, args?: Json): Promise<Json>;
+  /** The function that checks what a security key signs. */
+  keyCall?(route: 'options' | 'check', body: Json): Promise<Json>;
   signOut?(): Promise<void>;
 }
 

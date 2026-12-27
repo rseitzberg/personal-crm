@@ -33,7 +33,7 @@ set role crm_migrator;
 insert into crm.owners (user_id, name) values ('<user id>', '<your name>');
 ```
 
-The first sign-in asks you to set up an authenticator app. Without that second step the database refuses everything.
+The first sign-in sets up two security keys and an emergency key. Until that is done, and after it without a key, the database refuses everything. A key can be a physical one, or the one built into a phone or computer, as long as it asks for a PIN, face or fingerprint. How it works: [docs/SIGN-IN.md](docs/SIGN-IN.md).
 
 ## Connect a bot
 
@@ -55,6 +55,7 @@ npm run test:stack    # who gets in, the second step and the bot address, after 
 | `supabase/roles.sql`, `scripts/apply.sh` | Make the CRM's own database role and schemas, and apply what is new |
 | `supabase/migrations` | Tables, the engine that makes every change, and the only functions the outside can call |
 | `supabase/functions/crm` | The address bots talk to (MCP and plain JSON) |
+| `supabase/functions/crm-key` | Checks the owner's security key |
 | `web/src` | The app. `web/src/demo` is a small stand-in for the database, for the made-up version |
 | `scripts/build-site.mjs`, `wrangler.jsonc`, `.github/workflows/demo-site.yml` | The hosted sites; steps in [docs/HOSTING.md](docs/HOSTING.md) |
 | `docs/SPEC.md` | What the owner asked for, as written |

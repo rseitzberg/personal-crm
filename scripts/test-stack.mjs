@@ -1,11 +1,12 @@
 // Checks what only a real Supabase can show: who gets in, the second step, the bot address, and signing in on screen.
-// Needs `npm run db:local`. Leaves its made-up test data behind; `npx supabase stop --no-backup` clears it.
+// SHOTS=<folder> keeps two pictures. Needs `npm run db:local`. Leaves its made-up test data behind; `npx supabase stop --no-backup` clears it.
 import { chromium } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
-import { createHmac, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { limitBrowser } from '../tests/limited-browser.mjs';
+import { softwareKey } from './software-key.mjs';
 
 const env = JSON.parse(execFileSync('npx', ['supabase', 'status', '-o', 'json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).match(/\{[\s\S]*\}/)[0]);
 const { API_URL: url, ANON_KEY: anon, SERVICE_ROLE_KEY: service, DB_URL } = env;
@@ -16,12 +17,6 @@ const http = async (path, { token = anon, key = anon, body, headers = {}, method
   return { status: r.status, body: await r.json().catch(() => null) };
 };
 const rpc = (fn, args, token) => http(`/rest/v1/rpc/${fn}`, { token, body: args, headers: { 'content-profile': 'crm_api' } });
-const totp = (secret, at = Date.now()) => {
-  const bits = [...secret.replace(/=+$/, '')].map((c) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('');
-  const t = Buffer.alloc(8); t.writeBigUInt64BE(BigInt(Math.floor(at / 30_000)));
-  const h = createHmac('sha1', Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)))).update(t).digest(), o = h.at(-1) & 15;
-  return String((h.readUInt32BE(o) & 0x7fffffff) % 1e6).padStart(6, '0');
-};
 const tag = randomBytes(4).toString('hex'), password = randomBytes(12).toString('hex');
 const user = async (name) => {
   const email = `${name}-${tag}@test.example`, r = await http('/auth/v1/admin/users', { key: service, token: service, body: { email, password, email_confirm: true } });
@@ -29,7 +24,7 @@ const user = async (name) => {
   return { email, id: r.body.id };
 };
 const signIn = async (email) => (await http('/auth/v1/token?grant_type=password', { body: { email, password } })).body.access_token;
-const own = ({ id }) => execFileSync('psql', [DB_URL, '-qv', 'ON_ERROR_STOP=1', '-c', `set role crm_migrator; insert into crm.owners (user_id, name) values ('${id}', 'Test owner')`]);
+const own = ({ id }) => execFileSync('psql', [DB_URL, '-qv', 'ON_ERROR_STOP=1', '-c', `set role crm_migrator; insert into crm.owners (user_id, name) values ('${id}', 'Test owner'); delete from crm.keys; update crm.settings set value = '{}' where key = 'key_site'`]);
 let n = 0; const step = async (name, f) => { await f(); n++; console.log('ok  ', name); };
 const refused = (r, what) => assert.ok(r.status >= 400, `${what} was let in: ${r.status} ${JSON.stringify(r.body).slice(0, 300)}`);
 const CALLS = [['read', { action: 'dashboard', args: {} }], ['write', { ops: [], meta: {} }], ['manage', { action: 'add_bot', args: { name: 'x' } }], ['undo', { id: '00000000-0000-4000-8000-000000000001' }], ['decide', { id: '00000000-0000-4000-8000-000000000001', approve: true, note: null, ops: null }]];
@@ -47,16 +42,47 @@ await step('someone else with an account is refused', async () => {
   assert.ok(t); assert.equal((await rpc('whoami', {}, t)).body.owner, false);
   for (const [fn, args] of CALLS) refused(await rpc(fn, args, t), fn);
 });
-let token;
-await step('the owner needs the second step, then gets in', async () => {
-  const first = await signIn(owner.email);
-  assert.deepEqual((({ owner: o, needs_second_step: s }) => [o, s])((await rpc('whoami', {}, first)).body), [false, true]);
-  for (const [fn, args] of CALLS) refused(await rpc(fn, args, first), fn);
-  const f = (await http('/auth/v1/factors', { token: first, body: { factor_type: 'totp', friendly_name: 'test' } })).body;
-  const c = (await http(`/auth/v1/factors/${f.id}/challenge`, { token: first, body: {} })).body;
-  token = (await http(`/auth/v1/factors/${f.id}/verify`, { token: first, body: { challenge_id: c.id, code: totp(f.totp.secret) } })).body.access_token;
-  assert.equal((await rpc('whoami', {}, token)).body.owner, true);
-  assert.equal((await rpc('read', { action: 'dashboard', args: {} }, token)).status, 200);
+const site = { domain: 'localhost', address: 'http://localhost:4180' }, keys = async (action, args, t) => { const r = await rpc('keys', { action, args }, t); assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body; };
+const keyCall = (route, body, t) => http(`/functions/v1/crm-key/${route}`, { token: t, body });
+const ask = async (kind, t) => { const r = await keyCall('options', { kind }, t); assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body; };
+const show = async (key, t, lie) => { const o = await ask('use', t); return keyCall('check', { kind: 'use', id: o.id, response: key.use(o.options, lie) }, t); };
+const add = async (key, name, t, lie) => { const o = await ask('add', t); return keyCall('check', { kind: 'add', id: o.id, name, response: key.add(o.options, lie) }, t); };
+const isIn = async (t) => (await rpc('whoami', {}, t)).body.owner;
+let token; const [blue, spare] = [1, 2].map(() => softwareKey(site.domain, site.address));
+await step('the owner sets up two keys and an emergency key, and only then gets in', async () => {
+  token = await signIn(owner.email);
+  assert.deepEqual((await rpc('whoami', {}, token)).body, { owner: false, needs_second_step: true, setup: true });
+  for (const [fn, args] of CALLS) refused(await rpc(fn, args, token), fn);
+  refused(await keyCall('options', { kind: 'add' }, token), 'a key before the address is saved');
+  await keys('site', site, token);
+  refused(await add(softwareKey(site.domain, site.address), 'No PIN', token, { pin: false }), 'a new key without its PIN');
+  refused(await add(softwareKey(site.domain, 'https://evil.example'), 'Elsewhere', token), 'a key made at another address');
+  for (const [k, name] of [[blue, 'Blue'], [spare, 'Spare']]) { assert.equal((await add(k, name, token)).status, 200); const r = await show(k, token); assert.equal(r.status, 200, JSON.stringify(r.body)); }
+  assert.equal(await isIn(token), false);
+  const { key } = await keys('make_emergency', {}, token); assert.equal((await keys('test_emergency', { key }, token)).result, 'right');
+  await keys('finish', { keys: (await keys('state', {}, token)).keys.map((k) => k.id) }, token);
+  assert.equal(await isIn(token), true); assert.equal((await rpc('read', { action: 'dashboard', args: {} }, token)).status, 200);
+});
+await step('with only the password: no records, no new key, and no trick with a key works', async () => {
+  const t = await signIn(owner.email), no = async (r, what, why) => { const x = await r; refused(x, what); assert.match(x.body.error ?? x.body.message ?? x.body.msg ?? '', why, what); assert.equal(await isIn(t), false, what); };
+  for (const [fn, args] of CALLS) refused(await rpc(fn, args, t), fn);
+  await no(keyCall('options', { kind: 'add' }, t), 'adding a key', /^key_first/);
+  await no(rpc('keys', { action: 'make_emergency', args: {} }, t), 'a new emergency key', /^key_first/);
+  await no(show(blue, t, { pin: false }), 'a key without its PIN', /^not_accepted/);
+  await no(show(blue, t, { at: 'https://evil.example' }), 'a key used at another address', /^not_accepted/);
+  await no(show(blue, t, { rp: 'evil.example' }), 'a key for another domain', /^not_accepted/);
+  await no(show(blue, t, { tamper: true }), 'a broken signature', /^not_accepted/);
+  await no(show(blue, t, { counter: 1 }), 'a copied key', /^copied_key/);
+  await no(show(softwareKey(site.domain, site.address), t), 'a key that was never added', /^unknown_key/);
+  const theirs = await ask('use', token), mine = await ask('use', t);
+  await no(keyCall('check', { kind: 'use', id: theirs.id, response: blue.use(theirs.options) }, t), "another session's challenge", /^too_late/);
+  await no(keyCall('check', { kind: 'use', id: mine.id, response: blue.use(theirs.options) }, t), 'an answer to another challenge', /^not_accepted/);
+  await no(keyCall('options', { kind: 'use' }, anon), 'nobody', /^not_owner/); await no(keyCall('options', { kind: 'use' }, (await signIn(stranger.email))), 'a stranger', /^not_owner/);
+  for (const who of [anon, t]) refused(await rpc('key_check', { action: 'shown', p_user: owner.id, p_session: '00000000-0000-4000-8000-000000000001', args: {} }, who), 'marking a session by hand');
+  const o = await ask('use', t), once = { kind: 'use', id: o.id, response: blue.use(o.options) };
+  assert.equal((await keyCall('check', once, t)).status, 200); assert.equal(await isIn(t), true);
+  refused(await keyCall('check', once, t), 'the same answer twice');
+  await http('/auth/v1/logout?scope=local', { token: t, body: {} }); refused(await keyCall('options', { kind: 'use' }, t), 'a session that was signed out');
 });
 await step('a bot saves, asks, and cannot decide; the owner approves and undoes', async () => {
   const bot = (await rpc('manage', { action: 'add_bot', args: { name: `Scout ${tag}` } }, token)).body, fn = '/functions/v1/crm';
@@ -114,7 +140,7 @@ await step('a booking page: closed to all, then open to visitors, who see only f
   const both = await Promise.all([book('book', args), book('book', { ...args, email: `wo-${tag}@x.example` })]); assert.deepEqual(both.map((r) => r.status).sort(), [200, 400]); // two at once: only one gets the time
   await rpc('write', { ops: [{ op: 'archive_booking_page', id: slug }], meta: {} }, token); refused(await book('page', {}), 'an archived page');
 });
-await step('signing in on screen: password, scan, code, sign out, code again', async () => {
+await step('on screen: the whole setup, signing in with a key, the emergency key, and removing a key', async () => {
   const e = { ...process.env, VITE_SUPABASE_URL: url, VITE_SUPABASE_KEY: anon }, dir = '../node_modules/.stack-build';
   execFileSync('npx', ['vite', 'build', 'web', '--outDir', dir, '--emptyOutDir'], { env: e, stdio: 'ignore' });
   const server = spawn('node', ['node_modules/vite/bin/vite.js', 'preview', 'web', '--outDir', dir, '--port', '4180', '--strictPort'], { stdio: 'ignore' });
@@ -123,11 +149,33 @@ await step('signing in on screen: password, scan, code, sign out, code again', a
     for (let i = 0; i < 50 && !(await fetch('http://localhost:4180').catch(() => null)); i++) await new Promise((r) => setTimeout(r, 200));
     const page = await browser.newPage(); page.setDefaultTimeout(15_000); await page.addInitScript(limitBrowser); await page.goto('http://localhost:4180');
     const login = async () => { await page.getByLabel('Email').fill(screen.email); await page.getByLabel('Password').fill(password); await page.getByRole('button', { name: 'Sign in' }).click(); };
-    const code = async (at) => { await page.getByLabel('Code from your authenticator app').fill(totp(secret, at)); await page.getByRole('button', { name: 'Continue' }).click(); await page.getByRole('navigation', { name: 'Main' }).waitFor(); };
-    await login(); const secret = await page.locator('code').textContent(); await page.locator('img').waitFor(); await code();
-    await page.goto('http://localhost:4180/#/settings/general'); await page.getByRole('button', { name: 'Sign out' }).click();
-    await login(); await page.getByLabel('Code from your authenticator app').waitFor(); assert.equal(await page.locator('img').count(), 0);
-    await code(Date.now() + 30_000); // the next code: one already used is refused
-  } finally { await browser.close(); server.kill(); }
+    const button = (name, exact = true) => page.getByRole('button', { name, exact }), menu = () => page.getByRole('navigation', { name: 'Main' }).waitFor(), says = (text) => page.getByText(text).first().waitFor();
+    // Chromium's own pretend key: it has a PIN and touches itself
+    const cdp = await page.context().newCDPSession(page); await cdp.send('WebAuthn.enable');
+    const plugIn = async () => (await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'usb', hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } })).authenticatorId;
+    const unplug = (authenticatorId) => cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId });
+    await login(); await page.getByRole('heading', { name: 'Set up your sign-in' }).waitFor();
+    await button('Save address').click(); await says('Address saved');
+    const first = async (name) => { await page.getByLabel('Name for the new key').fill(name); await button('Add a key').click(); await says('Key added'); await button(`Test ${name}`).click(); await says(`${name} works`); };
+    const blueKey = await plugIn(); await first('Blue'); const { credentials } = await cdp.send('WebAuthn.getCredentials', { authenticatorId: blueKey }); await unplug(blueKey);
+    const spareKey = await plugIn(); await first('Spare');
+    assert.ok(await button('Require password and key').isDisabled());
+    await button('Make an emergency key').click(); const emergency = await page.locator('code.key').textContent();
+    await page.getByLabel('Emergency key, to test it').fill(emergency); await button('Test it').click(); await says('The emergency key works');
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/setup.png`, fullPage: true });
+    for (const k of ['Blue', 'Spare']) await page.getByLabel(`${k} is mine`).check();
+    await button('Require password and key').click(); await menu();
+    const signOut = async () => { await page.goto('http://localhost:4180/#/settings/security'); await button('Sign out').click(); await page.getByLabel('Password').waitFor(); };
+    await signOut(); await login(); await button('Use my security key').waitFor(); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/key.png` });
+    await button('Use my security key').click(); await menu();
+    // the other key, then remove it: the session it opened is locked at once
+    await signOut(); await unplug(spareKey); const again = await plugIn(); await cdp.send('WebAuthn.addCredential', { authenticatorId: again, credential: credentials[0] });
+    await login(); await button('Use my security key').click(); await menu(); await page.goto('http://localhost:4180/#/settings/security');
+    await button('Remove Blue').click(); await button('Remove Blue').click(); await button('Use my security key').waitFor();
+    // no key left in hand
+    await page.getByText('Lost your keys?').click(); await page.getByLabel('Emergency key').fill('wrong'); await button('Use the emergency key').click(); await says('That is not the emergency key.');
+    await page.getByLabel('Emergency key').fill(emergency); await button('Use the emergency key').click(); await says('You have none yet.');
+  } catch (e) { console.error(await browser.contexts()[0]?.pages()[0]?.innerText('body')); throw e; }
+  finally { await browser.close(); server.kill(); }
 });
 console.log(`${n} checks passed`);

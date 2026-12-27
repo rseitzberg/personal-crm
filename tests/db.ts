@@ -2,6 +2,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { readFileSync, readdirSync } from 'node:fs';
 
 export const OWNER = '00000000-0000-4000-8000-000000000001';
+export const SESSION = '00000000-0000-4000-8000-0000000000aa';
 const dir = new URL('../supabase/migrations/', import.meta.url);
 
 // Built once, then copied for every test.
@@ -13,6 +14,9 @@ async function build() {
   await pg.exec('set role crm_migrator');
   for (const f of readdirSync(dir).sort()) await pg.exec(readFileSync(new URL(f, dir), 'utf8'));
   await pg.query('insert into crm.owners (user_id, name) values ($1, $2)', [OWNER, 'Sam']);
+  // the owner, signed in with a key
+  await pg.query('update crm.owners set keys_on_at = now()');
+  await pg.query('insert into crm.key_sessions (session_id, user_id) values ($1, $2)', [SESSION, OWNER]);
   await pg.exec('reset role');
   return pg;
 }
@@ -27,7 +31,7 @@ export async function freshCrm() {
       await tx.exec(`set local role ${role}`);
       return (await tx.query<{ r: any }>(sql, args)).rows[0]?.r;
     });
-  const me = { sub: OWNER, aal: 'aal2' };
+  const me = { sub: OWNER, session_id: SESSION };
   const read = (action: string, args: object = {}, claims: object = me) => as('authenticated', claims, 'select crm_api.read($1, $2) r', [action, args]);
   const write = (ops: object[], meta: object = {}) => as('authenticated', me, 'select crm_api.write($1, $2) r', [JSON.stringify(ops), meta]);
   const undo = (id: string) => as('authenticated', me, 'select crm_api.undo($1) r', [id]);

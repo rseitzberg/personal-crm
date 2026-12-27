@@ -11,23 +11,26 @@ export function supabaseBackend(): Backend {
     demo: false,
     async session() {
       if (!(await sb.auth.getSession()).data.session) return { state: 'out' };
-      const who = must(await sb.schema('crm_api').rpc('whoami')) as { owner: boolean; needs_second_step: boolean };
+      const who = must(await sb.schema('crm_api').rpc('whoami')) as { owner: boolean; needs_second_step: boolean; setup: boolean };
       if (who.owner) return { state: 'in' };
-      if (who.needs_second_step) return { state: 'second-step' };
+      if (who.needs_second_step) return { state: who.setup ? 'setup' : 'key' };
       await sb.auth.signOut({ scope: 'local' });
       throw new Error('This account cannot use the CRM.');
     },
     async rpc(fn, args) { return must(await sb.schema('crm_api').rpc(fn, args)); },
     async signIn(email, password) { const { error } = await sb.auth.signInWithPassword({ email, password }); if (error) throw new Error(error.message); },
-    async secondStep() {
-      const { all, totp } = must(await sb.auth.mfa.listFactors());
-      if (totp.length) return { factorId: totp[0].id };
-      // an enrolment that was never finished blocks a new one
-      for (const f of all.filter((x) => x.status === 'unverified')) await sb.auth.mfa.unenroll({ factorId: f.id });
-      const f = must(await sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Authenticator app', issuer: 'Quorumplane CRM' }));
-      return { factorId: f.id, qr: f.totp.qr_code, secret: f.totp.secret };
+    async keys(action, args = {}) { return must(await sb.schema('crm_api').rpc('keys', { action, args })); },
+    async keyCall(route, body) {
+      const token = (await sb.auth.getSession()).data.session?.access_token;
+      const r = await fetch(`${url}/functions/v1/crm-key/${route}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => null);
+      if (!r.ok) throw new Error(j?.error ?? 'The key check did not answer. Try again, or use the emergency key.');
+      return j;
     },
-    async verify(factorId, code) { must(await sb.auth.mfa.challengeAndVerify({ factorId, code })); },
-    async signOut() { await sb.auth.signOut({ scope: 'local' }); },
+    async signOut() {
+      // the access token lives a little longer than the sign-out; this ends what it could still open
+      await sb.schema('crm_api').rpc('keys', { action: 'forget' });
+      await sb.auth.signOut({ scope: 'local' });
+    },
   };
 }
