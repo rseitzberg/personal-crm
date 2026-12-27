@@ -28,7 +28,7 @@ function Inside() {
   const [s, set] = useState<Session | null>(null), [error, setError] = useState('');
   const check = () => api().session().then((x) => { setError(''); set(x); }, (e) => { setError(explain(e)); set({ state: 'out' }); });
   useEffect(() => { void check(); }, []);
-  if (!s) return <p className="center">Opening the CRM…</p>;
+  if (!s) return <p className="center">Opening Quorumplane CRM…</p>;
   if (s.state !== 'in') return <SignIn step={s.state} error={error} done={check} />;
   return <Shell />;
 }
@@ -43,7 +43,7 @@ function Shell() {
   const [page = '', id] = parts, obj = OBJ[page];
   useEffect(() => { document.querySelector('main')?.scrollTo(0, 0); }, [page, id]);
   useEffect(() => { const run = () => void tick().catch(() => {}); run(); const t = setInterval(run, 60_000); return () => clearInterval(t); }, []);
-  if (!schema) return error ? <p className="center" role="alert">{error}</p> : <p className="center">Opening the CRM…</p>;
+  if (!schema) return error ? <p className="center" role="alert">{error}</p> : <p className="center">Opening Quorumplane CRM…</p>;
   callThem(schema.names);
   const nav = NAV.map(([p, label, Icon]) => [p, OBJ[p] ? MANY[OBJ[p]] : label, Icon] as const);
   const pinned = (views ?? []).filter((v) => v.pinned);
@@ -52,6 +52,7 @@ function Shell() {
       <div className={small ? 'shell small' : 'shell'}>
         <nav aria-label="Main">
           <button className="icon fold" aria-label={small ? 'Widen the menu' : 'Narrow the menu'} onClick={() => setSmall(!small)}><PanelLeft size={20} /></button>
+          <b className="brand">Quorumplane CRM</b>
           {nav.map(([p, label, Icon]) => (
             <a key={p} href={`#/${p}`} className={REST.includes(p) ? 'rest' : undefined} aria-current={page === p ? 'page' : undefined} title={label}>
               <Icon size={20} aria-hidden /><span>{label}</span>

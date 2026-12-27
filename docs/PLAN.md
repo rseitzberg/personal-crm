@@ -1,9 +1,10 @@
 # Plan
 
-Updated 2026-12-26. The full plan with later phases lives in the owner's plan document; this is the part that steers the code.
+Updated 2026-12-27. The full plan with later phases lives in the owner's plan document; this is the part that steers the code.
 
 ## Decisions
 
+- The name is **Quorumplane CRM** (2026-12-27). Quorumplane manages the bots, and apps like this one are built to pair with it. Only the name people see changed: the repository, Workers, schemas, settings and address keep theirs.
 - Built from scratch in our own code, under the Unlicense. It replaces the version on Atomic CRM (pull request 1).
 - For one person first. More users and sign-ups come after the core works.
 - AI first: bots fill in contacts, companies, fields, pipelines, tasks and links. The owner calls, takes notes and reads the activity feed, and can edit everything by hand.
