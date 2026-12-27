@@ -23,7 +23,7 @@ export function supabaseBackend(): Backend {
       if (totp.length) return { factorId: totp[0].id };
       // an enrolment that was never finished blocks a new one
       for (const f of all.filter((x) => x.status === 'unverified')) await sb.auth.mfa.unenroll({ factorId: f.id });
-      const f = must(await sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Authenticator app' }));
+      const f = must(await sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Authenticator app', issuer: 'Quorumplane CRM' }));
       return { factorId: f.id, qr: f.totp.qr_code, secret: f.totp.secret };
     },
     async verify(factorId, code) { must(await sb.auth.mfa.challengeAndVerify({ factorId, code })); },

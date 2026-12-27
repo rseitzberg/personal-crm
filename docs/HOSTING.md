@@ -1,4 +1,4 @@
-# Hosting
+# Hosting Quorumplane CRM
 
 The site is files only, served by Cloudflare Workers from this repository, the same way as the owner's Quorumplane app. Cloudflare rebuilds it whenever `main` changes. One build variable, `CRM_SITE`, says what it shows:
 

@@ -1,4 +1,4 @@
-# Talking to the CRM
+# Talking to Quorumplane CRM
 
 Address: `<API_URL>/functions/v1/crm`. Every request needs `Authorization: Bearer <bot key>`. The owner makes and turns off keys in Settings, Bots. A key can be read-only. It reaches nothing but this address.
 

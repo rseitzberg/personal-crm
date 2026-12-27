@@ -1,6 +1,10 @@
-# Personal CRM
+# Quorumplane CRM
 
 Contacts, companies, deals and tasks in one place, where AI bots do the data entry and you make the calls. For one person, for now. Our own code, free for anyone to use ([Unlicense](LICENSE)).
+
+It is built to pair with Quorumplane, a system for managing bots: Quorumplane coordinates the bots, and apps like this one give them something to work on. It also runs on its own, with any bot that has a key.
+
+The repository, the database schemas and the settings keep their plain names (`personal-crm`, `crm`, `CRM_SITE`), because other things depend on them.
 
 **Made-up contacts only for now.** See [the plan](docs/PLAN.md) for what comes next.
 

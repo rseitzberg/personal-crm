@@ -13,7 +13,7 @@ export function SignIn({ step, error, done }: { step: 'out' | 'second-step'; err
   };
   return (
     <div className="signin">
-      <h1>Personal CRM</h1>
+      <h1>Quorumplane CRM</h1>
       <Problem text={bad || error} />
       {step === 'out' ? (
         <form onSubmit={go(() => api().signIn!(email, pw))}>
