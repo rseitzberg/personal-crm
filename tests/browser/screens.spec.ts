@@ -1,10 +1,10 @@
 import { type Page, expect, test } from '@playwright/test';
-import { lockdown } from '../lockdown.mjs';
+import { limitBrowser } from '../limited-browser.mjs';
 
 let errors: string[];
 test.beforeEach(async ({ page }) => {
   errors = []; page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  await page.addInitScript(lockdown);
+  await page.addInitScript(limitBrowser);
   await page.goto('/'); expect(await page.evaluate(() => [typeof WebAssembly, typeof indexedDB, typeof FileReader, 'locks' in navigator])).toEqual(['undefined', 'undefined', 'undefined', false]); await expect(page.getByRole('heading', { name: 'Open deals' })).toBeVisible({ timeout: 45_000 });
 });
 test.afterEach(() => expect(errors).toEqual([]));

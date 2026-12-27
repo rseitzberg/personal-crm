@@ -5,7 +5,7 @@
 - Every change to data goes through `crm.submit` as a list of operations. That is what gives us the log, undo and approvals. Do not write to a table from anywhere else.
 - Only `crm_api` is exposed. Of its calls, only `book` answers people who are not signed in; keep it that way. Nothing goes in `public`, and nothing is attached to `auth.users`, so another app can share the database.
 - Bots never get a tool that approves, undoes or changes settings.
-- It must work on an iPhone in Lockdown Mode: no WebAssembly, IndexedDB, FileReader, service workers, web push or the rest of the list in `tests/lockdown.mjs`. The browser tests take them away.
+- It must work in browsers with strict security settings: no WebAssembly, IndexedDB, FileReader, service workers, web push or the rest of the list in `tests/limited-browser.mjs`. The browser tests take them away.
 - The demo's `web/src/demo/engine.ts` imitates the database in plain JavaScript. When the engine changes, change it too.
 - Our own code only. Ideas from other CRMs are fine; their code is not. Pull request 1 (built on Atomic CRM, MIT) is a reference, not a source.
 - Migrations run as `crm_migrator`, which has no access to the `auth` schema: use `crm.uid()` and `crm.jwt()`. A new table needs forced row-level security and the `ours` policy.
