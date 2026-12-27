@@ -48,6 +48,21 @@ Needs `main` to hold this file. In the [Cloudflare dashboard](https://dash.cloud
 3. Make a release publish it instead: the owner approves the release on GitHub, and that applies the migrations, deploys the bot function and publishes the site, in that order. On GitHub's free plan the approval step needs a public repository, so check the whole history for anything private before making it public.
 4. Merge something small and check that `crm.` did not change.
 
+## The demo on Quorumplane's free demo project
+
+Made-up data only. The owner agreed to it on 2026-12-26. It lives beside Quorumplane's own tables, in the schemas `crm` and `crm_api`, and the CRM's role can reach nothing else there.
+
+Once, by the owner:
+
+1. **Supabase**, the demo project, Authentication, Users: add the user `crm@demo.example` with a password of their choice, confirmed.
+2. **Supabase**, SQL Editor: run `supabase/demo-setup.sql`. It answers one line.
+3. **GitHub**, this repository, Settings, Secrets and variables, Actions: save that line as the secret `CRM_DEMO_DB`.
+4. Run the workflow **Demo database**. It applies the migrations, makes that user the owner and fills in made-up data. From then on it runs by itself when a merge to `main` has new migrations.
+5. Only after that has passed, **Supabase**, API settings, Exposed schemas: **add** `crm_api` and keep everything that is there. (Before the schema exists, this stops the API of the whole project.)
+6. **Cloudflare**: a second Worker from this repository, like the first, with the name `crm-demo`, the build variable `CRM_SITE` set to `https://tjyhrwoqlwvnmgggckqd.supabase.co` and that project's publishable key with a space between them, and the deploy command `npx wrangler deploy --env demo`. Then its own address under Domains & Routes.
+
+Bots cannot connect to this copy yet: that needs the edge function `crm`, which only someone with rights to the whole project can deploy.
+
 ## Later: switch it to the real CRM
 
 Waits for the owner's choice of database project (see Open in [PLAN.md](PLAN.md)), and for the lock and restore tests.

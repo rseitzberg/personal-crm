@@ -2,7 +2,7 @@
 
 Contacts, companies, deals and tasks in one place, where AI bots do the data entry and you make the calls. For one person, for now. Our own code, free for anyone to use ([Unlicense](LICENSE)).
 
-**Not hosted yet, and made-up contacts only.** See [the plan](docs/PLAN.md) for what comes next.
+**Made-up contacts only for now.** See [the plan](docs/PLAN.md) for what comes next.
 
 ## Try it
 
