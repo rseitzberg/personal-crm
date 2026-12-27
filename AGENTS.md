@@ -11,3 +11,5 @@
 - Migrations run as `crm_migrator`, which has no access to the `auth` schema: use `crm.uid()` and `crm.jwt()`. A new table needs forced row-level security and the `ours` policy.
 - The migrations in the repository are on the hosted demo database, or about to be: never edit one, only add new ones. Merging to `main` applies them there (`.github/workflows/demo-database.yml`).
 - Run the four checks in the README before you open a pull request.
+- `main` only changes through a pull request whose two checks pass: "Types, database engine and screens" and "Sign-in and bot address on a real Supabase". The rule knows them by name, so renaming a job in `check.yml` blocks every merge until the owner changes the rule.
+- This repository is public. Write code, commits and pull requests for anyone to read: nothing private about the owner.
