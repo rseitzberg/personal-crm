@@ -288,7 +288,7 @@ do $$ declare o text; t text; begin
     execute format('create trigger a_stamp before update on crm.%I for each row execute function crm.stamp()', t);
     execute format('create trigger b_tell after insert or update on crm.%I for each row execute function crm.tell_timeline(%L)', t, o);
   end loop;
-  foreach t in array array['contacts','companies','deals','tasks','links','fields','pipelines','stages','activities','activity_links','segments','segment_members'] loop
+  foreach t in array array['contacts','companies','deals','tasks','links','fields','pipelines','stages','activities','activity_links','segments','segment_members','workflows'] loop
     execute format('create trigger a_log after insert or update or delete on crm.%I for each row execute function crm.log_row()', t);
   end loop;
 end $$;
@@ -357,36 +357,38 @@ end $$;
 
 -- Who a new record might already be. Exact matches only; the caller decides what to do.
 -- One lookup per index, so that this stays quick with thousands of records.
-create function crm.matches(object text, vals jsonb) returns table (id uuid, title text, why text) language plpgsql stable set search_path = '' as $$
+-- An import calls these thousands of times while the tables grow under it, when the planner's row counts are out of date.
+-- So: always by index, and the ids first. Otherwise one import can take minutes.
+create function crm.matches(object text, vals jsonb) returns table (id uuid, title text, why text) language plpgsql stable set search_path = '' set enable_seqscan = off as $$
 declare em text := lower(btrim(vals ->> 'email')); ph text := crm.phone_key(vals ->> 'phone'); dom text;
-  fn text := lower(btrim(vals ->> 'first_name')); ln text := lower(btrim(vals ->> 'last_name'));
+  fn text := lower(btrim(vals ->> 'first_name')); ln text := lower(btrim(vals ->> 'last_name')); found_ uuid[];
 begin
   if object = 'contact' then
+    found_ := array(
+      select x.id from crm.contacts x where x.email = em
+      union select x.id from crm.contacts x where x.more_emails @> array[em] and em is not null
+      union select x.id from crm.contacts x where crm.phone_key(x.phone) = ph and length(ph) >= 7
+      union select x.id from crm.contacts x where crm.phone_keys(x.more_phones) @> array[ph] and length(ph) >= 7
+      union select x.id from crm.contacts x where lower(x.first_name) = fn and lower(x.last_name) = ln);
     return query select c.id, crm.title_of('contact', c.id),
         case when em is not null and (c.email = em or c.more_emails @> array[em]) then 'email'
              when ph is not null and (crm.phone_key(c.phone) = ph or crm.phone_keys(c.more_phones) @> array[ph]) then 'phone'
              else 'name' end
-      from crm.contacts c where c.archived_at is null and c.id in (
-        select x.id from crm.contacts x where x.email = em
-        union select x.id from crm.contacts x where x.more_emails @> array[em] and em is not null
-        union select x.id from crm.contacts x where crm.phone_key(x.phone) = ph and length(ph) >= 7
-        union select x.id from crm.contacts x where crm.phone_keys(x.more_phones) @> array[ph] and length(ph) >= 7
-        union select x.id from crm.contacts x where lower(x.first_name) = fn and lower(x.last_name) = ln)
-      limit 20;
+      from crm.contacts c where c.archived_at is null and c.id = any (found_) limit 20;
   elsif object = 'company' then
     dom := coalesce(crm.clean_domain(vals ->> 'domain'), crm.clean_domain(vals ->> 'website'));
+    found_ := array(
+      select x.id from crm.companies x where x.domain = dom and x.archived_at is null
+      union select x.id from crm.companies x where crm.phone_key(x.phone) = ph and length(ph) >= 7
+      union select x.id from crm.companies x where lower(x.name) = lower(btrim(vals ->> 'name')));
     return query select c.id, c.name, case when dom is not null and c.domain = dom then 'domain'
              when ph is not null and crm.phone_key(c.phone) = ph then 'phone' else 'name' end
-      from crm.companies c where c.archived_at is null and c.id in (
-        select x.id from crm.companies x where x.domain = dom and x.archived_at is null
-        union select x.id from crm.companies x where crm.phone_key(x.phone) = ph and length(ph) >= 7
-        union select x.id from crm.companies x where lower(x.name) = lower(btrim(vals ->> 'name')))
-      limit 20;
+      from crm.companies c where c.archived_at is null and c.id = any (found_) limit 20;
   end if;
 end $$;
 
 -- The one record an upsert should update, or null to create. Never guesses between two.
-create function crm.find_match(object text, vals jsonb) returns uuid language plpgsql stable set search_path = '' as $$
+create function crm.find_match(object text, vals jsonb) returns uuid language plpgsql stable set search_path = '' set enable_seqscan = off as $$
 declare ids uuid[]; w text; fn text := lower(btrim(vals ->> 'first_name')); ln text := lower(btrim(vals ->> 'last_name'));
   no_domain boolean := coalesce(crm.clean_domain(vals ->> 'domain'), crm.clean_domain(vals ->> 'website')) is null;
 begin
@@ -503,9 +505,10 @@ create function crm.op_class(op jsonb) returns text language sql immutable set s
     when op ->> 'op' = 'link' then 'links'
     when op ->> 'op' = 'unlink' then 'links'
     when op ->> 'op' in ('create_field', 'update_field', 'create_pipeline', 'update_pipeline', 'create_stage', 'update_stage',
-      'create_segment', 'update_segment', 'segment_add', 'segment_remove') then 'structure'
+      'create_segment', 'update_segment', 'segment_add', 'segment_remove', 'create_workflow', 'update_workflow', 'pause_workflow') then 'structure'
+    when op ->> 'op' = 'start_workflow' then 'automation'
     when op ->> 'op' = 'merge' then 'merge'
-    when op ->> 'op' in ('archive', 'archive_field', 'archive_stage', 'archive_pipeline', 'archive_segment', 'retract') then 'delete'
+    when op ->> 'op' in ('archive', 'archive_field', 'archive_stage', 'archive_pipeline', 'archive_segment', 'archive_workflow', 'retract') then 'delete'
   end $$;
 
 -- An import does several kinds of thing at once.
@@ -696,6 +699,7 @@ begin
 
   when 'import' then return crm.run_import(op);
   when 'create_segment', 'update_segment', 'archive_segment', 'segment_add', 'segment_remove' then return crm.segment_op(op, refs);
+  when 'create_workflow', 'update_workflow', 'start_workflow', 'pause_workflow', 'archive_workflow' then return crm.workflow_op(op, refs);
   else
     raise exception 'unknown_op: %', coalesce(kind, 'none');
   end case;
@@ -722,7 +726,8 @@ begin
       when raise_exception then raise exception 'step %: %', i, sqlerrm;
       when unique_violation then
         raise exception 'step %: taken: %', i, case when sqlerrm like '%companies_domain%' then 'another company already has that domain; use upsert to update it'
-          when sqlerrm like '%segments_name%' then 'there is already a segment with that name' else sqlerrm end;
+          when sqlerrm like '%segments_name%' then 'there is already a segment with that name'
+          when sqlerrm like '%workflows_name%' then 'there is already a workflow with that name' else sqlerrm end;
       when check_violation or not_null_violation then
         raise exception 'step %: bad_value: %', i, case when sqlerrm like '%contact_has_something%' then 'a contact needs a name, an email or a phone' else sqlerrm end;
       when invalid_text_representation or invalid_datetime_format or datetime_field_overflow or numeric_value_out_of_range or foreign_key_violation then
@@ -770,7 +775,7 @@ begin
   for op in select * from jsonb_array_elements(ops) loop
     if crm.op_classes(op) is null then raise exception 'unknown_op: %', coalesce(op ->> 'op', 'none'); end if;
     foreach cls in array crm.op_classes(op) loop
-      if p_kind = 'bot' and (cls in ('merge', 'delete') or coalesce(pol ->> cls, 'ask') <> 'auto') and not cls = any (waits) then waits := waits || cls; end if;
+      if p_kind = 'bot' and (cls in ('merge', 'delete', 'automation') or coalesce(pol ->> cls, 'ask') <> 'auto') and not cls = any (waits) then waits := waits || cls; end if;
     end loop;
   end loop;
   -- one batch at a time per bot, so the hourly count below cannot be raced
@@ -810,6 +815,7 @@ begin
     perform crm.answer_feedback(p_bot, meta ->> 'answers', null);
     update crm.changes set answers = (meta ->> 'answers')::uuid where id = c.id returning * into c;
   end if;
+  if c.status = 'applied' then perform crm.set_off(c.id); end if;
   return c;
 end $$;
 
@@ -832,6 +838,7 @@ begin
   perform set_config('crm.change_id', '', true);
   update crm.changes set status = case when err is null then 'applied' else 'failed' end, note = coalesce(err, p_note), result = res,
     edited = p_ops is not null and p_ops <> c.ops, ops = coalesce(p_ops, c.ops), decided_at = now() where id = p_id returning * into c;
+  if err is null then perform crm.set_off(c.id); end if;
   return c;
 end $$;
 

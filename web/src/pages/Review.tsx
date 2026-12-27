@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { type Json, type Obj, type Op, decide, undo } from '../api';
-import { type Field, NAME, OBJ, hrefOf, show, useRead, when } from '../lib';
+import { type Field, OBJ, hrefOf, low, show, useRead, when } from '../lib';
+import { StepList, triggerText } from './Workflows';
 import { Totals } from './Import';
 import { SendBack } from './News';
 import { By, Empty, FieldRow, Panel, Problem, useApp } from '../ui';
 
-const WAITS: Record<string, string> = { merge: 'merges records', delete: 'removes something', big_batch: 'a big batch', loop: 'repeats itself', looks_wrong: 'looks wrong', details: 'changes details', notes: 'adds notes', tasks: 'changes tasks', links: 'changes links', structure: 'changes fields, pipelines or segments' };
-const HIDE = new Set(['id', 'created_at', 'updated_at', 'created_by', 'archived_at', 'merged_into', 'custom', 'stage_since', 'closed_at', 'completed_at', 'source_agent', 'source_ref', 'currency', 'change_id', 'seq', 'recorded_at', 'actor', 'actor_kind', 'data', 'retracted_at', 'position', 'standard', 'read_only', 'owner_id', 'assigned_to']);
-const WORD: Record<string, string> = { ...Object.fromEntries(Object.entries(OBJ).map(([t, o]) => [t, NAME[o].toLowerCase()])), links: 'link', fields: 'field', pipelines: 'pipeline', stages: 'stage', activities: 'timeline entry', segments: 'segment', segment_members: 'segment member' };
+const WAITS: Record<string, string> = { merge: 'merges records', delete: 'removes something', big_batch: 'a big batch', loop: 'repeats itself', looks_wrong: 'looks wrong', details: 'changes details', notes: 'adds notes', tasks: 'changes tasks', links: 'changes links', structure: 'changes fields, pipelines, segments or workflows', automation: 'starts a workflow' };
+const HIDE = new Set(['id', 'created_at', 'updated_at', 'created_by', 'archived_at', 'merged_into', 'custom', 'stage_since', 'closed_at', 'completed_at', 'source_agent', 'source_ref', 'currency', 'change_id', 'seq', 'recorded_at', 'actor', 'actor_kind', 'data', 'retracted_at', 'position', 'standard', 'read_only', 'owner_id', 'assigned_to', 'active_since', 'trigger', 'steps', 'why', 'again']);
+const WORD: Record<string, string> = { workflows: 'workflow', links: 'link', fields: 'field', pipelines: 'pipeline', stages: 'stage', activities: 'timeline entry', segments: 'segment', segment_members: 'segment member' };
 
 /** What one row of the database looked like before and after, in words. */
 function Row({ r }: { r: Json }) {
@@ -17,8 +18,9 @@ function Row({ r }: { r: Json }) {
   const say = (k: string, v: any) => { const f = obj && schema.fields[obj].find((x: Field) => x.key === k); return v == null || v === '' || (Array.isArray(v) && !v.length) ? '' : f ? show(f, v, schema) || (f.type === 'record' ? 'linked' : String(v)) : typeof v === 'object' ? JSON.stringify(v) : String(v); };
   const keys = ['Remove', 'Archive', 'Merge away'].includes(verb) || r.tbl === 'links' ? [] : [...new Set([...Object.keys(b), ...Object.keys(a)])].filter((k) => !HIDE.has(k) && (r.before || !['name', 'title', 'first_name', 'last_name', 'label'].includes(k)) && JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null) && (say(k, a[k]) || say(k, b[k])));
   return (
-    <li><b>{verb} {WORD[r.tbl] ?? 'record'}</b> {obj && r.before ? <a href={hrefOf(obj, r.id)}>{name}</a> : name}
-      {keys.length > 0 && <dl className="diff">{keys.map((k) => <div key={k}><dt>{(obj && schema.fields[obj].find((f) => f.key === k)?.label) ?? k.replaceAll('_', ' ')}</dt><dd>{r.before && <><del>{say(k, b[k]) || 'empty'}</del> </>}<ins>{say(k, a[k]) || 'empty'}</ins></dd></div>)}</dl>}</li>);
+    <li><b>{verb} {obj ? low(obj) : WORD[r.tbl] ?? 'record'}</b> {obj && r.before ? <a href={hrefOf(obj, r.id)}>{name}</a> : name}
+      {keys.length > 0 && <dl className="diff">{keys.map((k) => <div key={k}><dt>{(obj && schema.fields[obj].find((f) => f.key === k)?.label) ?? k.replaceAll('_', ' ')}</dt><dd>{r.before && <><del>{say(k, b[k]) || 'empty'}</del> </>}<ins>{say(k, a[k]) || 'empty'}</ins></dd></div>)}</dl>}
+      {r.tbl === 'workflows' && verb !== 'Archive' && <><p>{triggerText(a, schema)}{a.again ? ', every time' : ''}.</p><StepList steps={a.steps} object={a.object} /></>}</li>);
 }
 
 function Change({ id, open }: { id: string; open: boolean }) {

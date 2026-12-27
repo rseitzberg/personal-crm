@@ -52,3 +52,11 @@ export const fromBot: { ops: Op[]; meta: Op }[] = [
   { meta: { reason: 'Twelve school districts from the public state directory.', asked_by: 'Research helper' }, ops: ['Alder', 'Birch', 'Cypress', 'Dogwood', 'Elm', 'Fir', 'Ginkgo', 'Hazel', 'Ironwood', 'Juniper', 'Katsura', 'Larch'].map((n, i) => ({
     op: 'upsert', object: 'company', values: { name: `${n} Grove School District`, domain: `${n.toLowerCase()}grove.example`, phone: `+1 847 555 01${60 + i}`, industry: 'Education' } })) },
 ];
+
+export const flows: Op[] = [
+  { op: 'create_workflow', name: 'Welcome a new lead', object: 'contact', trigger: { on: 'added', filter: { and: [{ field: 'lifecycle_stage', op: 'eq', value: 'lead' }] } }, steps: [
+    { do: 'if', filter: { and: [{ field: 'phone', op: 'not_empty' }] }, then: [{ do: 'task', title: 'Call {{first_name}} to say hello', task_type: 'call', due_in_days: 1, suggested_script: 'They came in through {{source|an unknown route}}. Ask what they need.' }], else: [{ do: 'task', title: 'Find a number for {{name}}', task_type: 'todo' }] },
+    { do: 'wait', days: 7 }, { do: 'task', title: 'Follow up with {{first_name}}', task_type: 'email' }] },
+  { op: 'start_workflow', id: 'Welcome a new lead' },
+];
+export const draft = { op: 'create_workflow', name: 'Check in after 60 quiet days', object: 'contact', trigger: { on: 'matches', filter: { and: [{ field: 'last_activity_at', op: 'older_than_days', value: 60 }] } }, again: true, steps: [{ do: 'task', title: 'Check in with {{first_name}}', task_type: 'call' }] };

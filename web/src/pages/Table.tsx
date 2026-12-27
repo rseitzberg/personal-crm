@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { togglePin } from '../App';
 import { type Json, type Obj, manage } from '../api';
-import { type Field, NAME, PLURAL, go, hrefOf, useDebounced, useRead } from '../lib';
+import { type Field, MANY, NAME, PLURAL, go, hrefOf, low, useDebounced, useRead } from '../lib';
 import { CreatePanel, Empty, Input, Panel, Problem, Value, outgoing, useApp } from '../ui';
 import { FilterBuilder, type Group, countRules, filterFields, toFilter } from './Filter';
 import { SegmentPanel } from './Segments';
@@ -22,7 +22,7 @@ export function TablePage({ object, query, views }: { object: Obj; query: URLSea
   const [panel, setPanel] = useState<'filter' | 'columns' | 'save' | 'new' | 'segment' | null>(null), [edit, setEdit] = useState<{ id: string; key: string; v: any } | null>(null), [picked, setPicked] = useState<string[]>([]);
   const change = (n: Partial<Def>) => { setDef({ ...d, ...n }); setOffset(0); };
   const sort = d.sort, own = toFilter(d.group), filter = seg ? { and: [{ segment: seg.id }, own] } : own, { data, error } = useRead('list', { object, q: dq, filter, sort, limit: 50, offset });
-  const extras: Record<string, Field> = Object.fromEntries([['company', 'Company'], ['contact', 'Contact'], ['contacts', 'Contacts'], ['deals', 'Open deals']].map(([key, label]) => [key, { key, label, type: 'extra', options: [], standard: true, read_only: true }]));
+  const extras: Record<string, Field> = Object.fromEntries([['company', NAME.company], ['contact', NAME.contact], ['contacts', MANY.contact], ['deals', `Open ${low('deal', true)}`]].map(([key, label]) => [key, { key, label, type: 'extra', options: [], standard: true, read_only: true }]));
   const all = [...schema.fields[object], ...filterFields(object, []).filter((f) => f.type !== 'linked').map((f) => ({ ...f, read_only: true })), ...(object === 'company' ? [extras.contacts, extras.deals] : object === 'deal' ? [extras.company, extras.contact] : [extras.company])];
   const cols = d.columns.map((k) => all.find((f) => f.key === k)).filter(Boolean) as Field[], titleKey = object === 'contact' ? 'first_name' : 'name', n = countRules(d.group);
   const by = (k: string, add: boolean) => {
@@ -38,15 +38,15 @@ export function TablePage({ object, query, views }: { object: Obj; query: URLSea
     const f = all.find((x) => x.key === edit!.key)!, row = data.rows.find((r: Json) => r.id === edit!.id), out = outgoing(f, edit!.v);
     if (JSON.stringify(out ?? null) === JSON.stringify(row?.[f.key] ?? null) || (await save([{ op: 'update', object, id: edit!.id, values: { [f.key]: out } }]))) setEdit(null);
   };
-  const title = PLURAL[object][0].toUpperCase() + PLURAL[object].slice(1);
+  const title = MANY[object];
   return (
     <>
-      <header className="page"><h1>{seg?.name ?? title}</h1>{object === 'deal' && <a className="button" href="#/deals">Board</a>}<button className="main" onClick={() => setPanel('new')}>New {NAME[object].toLowerCase()}</button></header>
+      <header className="page"><h1>{seg?.name ?? title}</h1>{object === 'deal' && <a className="button" href="#/deals">Board</a>}<button className="main" onClick={() => setPanel('new')}>New {low(object)}</button></header>
       {seg && <p className="crumb"><a href="#/segments">Segments</a> · {seg.kind === 'active' ? 'updates itself from its rules' : 'a fixed list you add to by hand'}</p>}
-      <div className="tabs" role="group" aria-label="Saved views"><button aria-pressed={!view && !seg} onClick={() => { setDef(null); go(`#/${PLURAL[object]}${object === 'deal' ? '?as=table' : ''}`); }}>All {PLURAL[object]}</button>
+      <div className="tabs" role="group" aria-label="Saved views"><button aria-pressed={!view && !seg} onClick={() => { setDef(null); go(`#/${PLURAL[object]}${object === 'deal' ? '?as=table' : ''}`); }}>All {low(object, true)}</button>
         {views.map((v) => <button key={v.id} aria-pressed={v.id === view?.id} onClick={() => go(`#/${PLURAL[object]}?view=${v.id}`)}>{v.name}</button>)}</div>
       <div className="tools">
-        <input type="search" placeholder={`Search ${PLURAL[object]}`} aria-label={`Search ${PLURAL[object]}`} value={q} onChange={(e) => { setQ(e.target.value); setOffset(0); }} />
+        <input type="search" placeholder={`Search ${low(object, true)}`} aria-label={`Search ${low(object, true)}`} value={q} onChange={(e) => { setQ(e.target.value); setOffset(0); }} />
         <button aria-expanded={panel === 'filter'} onClick={() => setPanel(panel === 'filter' ? null : 'filter')}>Filter{n > 0 && ` (${n})`}</button>
         <button onClick={() => setPanel('columns')}>Columns</button><button onClick={() => setPanel('save')}>Save view</button>
         {view && <button onClick={() => void attempt(togglePin(view), view.pinned ? 'Unpinned' : 'Pinned to the menu')}>{view.pinned ? 'Unpin' : 'Pin'}</button>}
@@ -70,7 +70,7 @@ export function TablePage({ object, query, views }: { object: Obj; query: URLSea
                 {f.type === 'extra' ? (x && typeof x === 'object' ? <a href={hrefOf(x.object, x.id)}>{x.title}</a> : x ?? '') : <Value field={f} value={r[f.key]} row={r} />}</td>;
             })}</tr>))}</tbody>
       </table></div>}
-      {data && !data.total && <Empty>{n || dq ? 'Nothing matches.' : `No ${PLURAL[object]} yet.`}</Empty>}
+      {data && !data.total && <Empty>{n || dq ? 'Nothing matches.' : `No ${low(object, true)} yet.`}</Empty>}
       {data && <Pages total={data.total} offset={offset} size={50} set={setOffset} />}
       {panel === 'segment' && <SegmentPanel start={{ object, kind: 'static', records: picked }} onClose={() => setPanel(null)} onDone={() => setPicked([])} />}
       {panel === 'new' && <CreatePanel object={object} onClose={() => setPanel(null)} onDone={(id) => go(hrefOf(object, id))} />}

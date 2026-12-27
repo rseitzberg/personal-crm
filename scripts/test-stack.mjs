@@ -3,6 +3,7 @@
 import { chromium } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { lockdown } from '../tests/lockdown.mjs';
 
@@ -80,9 +81,22 @@ await step('a bot saves, asks, and cannot decide; the owner approves and undoes'
   await rpc('manage', { action: 'revoke_bot', args: { id: bot.id } }, token);
   refused(await http(`${fn}/v1/dashboard`, as(bot.key)), 'a bot that was turned off');
 });
+await step('the workflow example in docs/API.md: a bot asks, the owner starts it, a new lead sets it off', async () => {
+  const name = `Scout W${tag}`, bot = (await rpc('manage', { action: 'add_bot', args: { name } }, token)).body, key = { headers: { authorization: `Bearer ${bot.key}` } };
+  const example = readFileSync(new URL('../docs/API.md', import.meta.url), 'utf8').match(/```json\n(\{[^`]*create_workflow[^`]*)```/)[1].replace('"Scout"', JSON.stringify(name)).replace('Welcome a new lead', `Welcome ${tag}`);
+  const asked = (await http('/functions/v1/crm/v1/submit', { ...key, body: JSON.parse(example) })).body;
+  assert.equal(asked.status, 'pending', JSON.stringify(asked));
+  assert.equal((await rpc('decide', { id: asked.review_id, approve: true, note: null, ops: null }, token)).body.status, 'approved');
+  const lead = await http('/functions/v1/crm/v1/submit', { ...key, body: { reason: 'x', ops: [{ op: 'create', object: 'contact', values: { first_name: `Wen${tag}`, lifecycle_stage: 'lead' } }] } });
+  assert.equal(lead.body.status, 'approved', JSON.stringify(lead.body));
+  assert.ok(JSON.stringify((await rpc('read', { action: 'list', args: { object: 'task', limit: 50 } }, token)).body).includes(`Call Wen${tag}`));
+  assert.equal((await rpc('tick', {}, token)).status, 200); refused(await rpc('tick', {}), 'tick, signed out'); refused(await rpc('tick', {}, bot.key), "tick with a bot's key");
+});
 await step('2000 rows from a bot wait, are approved, and can be undone, without running out of time', async () => {
   const bot = (await rpc('manage', { action: 'add_bot', args: { name: `Importer ${tag}` } }, token)).body, timed = async (what, f) => { const t = Date.now(), r = await f(); console.log(`     ${what}: ${((Date.now() - t) / 1000).toFixed(1)}s`); assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 300)); return r.body; };
   const csv = ['First name,Last name,Email,Phone,Company', ...Array.from({ length: 2000 }, (_, i) => `P${i},Q${i},p${i}-${tag}@test.example,${3125200000 + i},Firm ${i % 200} ${tag}`)].join('\n');
+  // the planner now believes the tables are tiny, as it does right before a real first import
+  execFileSync('psql', [DB_URL, '-qv', 'ON_ERROR_STOP=1', '-c', 'set role crm_migrator; analyze crm.contacts, crm.companies, crm.links, crm.change_rows']);
   const asked = await timed('send', () => http('/functions/v1/crm/v1/import', { headers: { authorization: `Bearer ${bot.key}` }, body: { reason: 'A check', csv } }));
   assert.equal(asked.status, 'pending'); assert.equal(asked.results[0].contacts_created, 2000);
   assert.equal((await timed('approve', () => rpc('decide', { id: asked.review_id, approve: true, note: null, ops: null }, token))).status, 'approved');

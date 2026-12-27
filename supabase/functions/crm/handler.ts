@@ -11,7 +11,7 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
 const statusOf = (e: string) => (/^bad_key/.test(e) ? 401 : /^(read_only|paused)/.test(e) ? 403 : /^(not_found|unknown_action)/.test(e) ? 404 : /^internal/.test(e) ? 500 : 400);
 
 // Friendlier paths from the specification.
-const ALIAS: Record<string, string> = { 'dashboard/summary': 'dashboard', 'reports/query': 'report', 'segments/preview': 'segment_preview' };
+const ALIAS: Record<string, string> = { 'dashboard/summary': 'dashboard', 'reports/query': 'report', 'segments/preview': 'segment_preview', 'workflows/estimate': 'workflow_estimate' };
 
 export async function handle(req: Request, db: Db): Promise<Response> {
   const path = new URL(req.url).pathname.replace(/^.*?\/crm(?=\/|$)/, '').replace(/\/+$/, '');

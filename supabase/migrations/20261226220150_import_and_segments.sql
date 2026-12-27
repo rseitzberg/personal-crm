@@ -63,8 +63,9 @@ begin
     perform crm.segment_sql(s.object, 'r', s.id::text, 0); -- refuses rules that cannot run, or that lead back here
   elsif what = 'archive_segment' then
     if exists (select 1 from crm.segments x where x.archived_at is null and x.id <> s.id and (strpos(x.filter::text, s.id::text) > 0)) or
-       exists (select 1 from crm.views v where strpos(v.definition::text, s.id::text) > 0) then
-      raise exception 'in_use: another segment or a saved view uses "%"', s.name;
+       exists (select 1 from crm.views v where strpos(v.definition::text, s.id::text) > 0) or
+       exists (select 1 from crm.workflows w where w.archived_at is null and strpos(w.trigger::text || w.steps::text, s.id::text) > 0) then
+      raise exception 'in_use: another segment, a saved view or a workflow uses "%"', s.name;
     end if;
     update crm.segments set archived_at = now() where id = s.id;
   end if;

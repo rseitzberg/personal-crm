@@ -1,7 +1,7 @@
 import { X } from 'lucide-react';
 import { type ReactNode, createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import { type Json, type Obj, type Op, explain, read, undo, write } from './api';
-import { type Field, type Schema, NAME, hrefOf, show, toLocalInput, useDebounced } from './lib';
+import { type Field, type Schema, NAME, a, hrefOf, low, show, toLocalInput, useDebounced } from './lib';
 
 type Toast = { id: number; text: string; bad?: boolean; undo?: string };
 type Ctx = { schema: Schema; say: (text: string, o?: { bad?: boolean; undo?: string }) => void;
@@ -87,6 +87,11 @@ export function Input({ field: f, value, onChange, id, autoFocus, row }: { field
     default: return text('text');
   }
 }
+/** A stage of any pipeline. */
+export function StagePick({ value, onChange, ...rest }: { value: any; onChange: (v: string) => void; id?: string; 'aria-label'?: string; required?: boolean }) {
+  const { schema } = useApp();
+  return <select {...rest} value={value ?? ''} onChange={(e) => onChange(e.target.value)}><option value="">Choose</option>{schema.pipelines.map((p) => <optgroup key={p.id} label={p.name}>{p.stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</optgroup>)}</select>;
+}
 /** What to send for a value typed into Input. */
 export const outgoing = (f: Field, v: any) => (f.type === 'list' && typeof v === 'string' ? v.split(',').map((s) => s.trim()).filter(Boolean) : v === '' ? null : v);
 
@@ -103,13 +108,13 @@ export function RecordPicker({ object, value, title, onPick, onCreate, id, autoF
     read('list', { object, q: dq, limit: 6 }).then((r) => live && setHits(r.rows), () => live && setHits([]));
     return () => { live = false; };
   }, [dq, object]);
-  if (value) return <div className="picked"><span>{name ?? 'Chosen'}</span><button type="button" className="icon" aria-label={`Clear ${NAME[object].toLowerCase()}`} onClick={() => { onPick(null); setQ(''); }}><X size={16} /></button></div>;
+  if (value) return <div className="picked"><span>{name ?? 'Chosen'}</span><button type="button" className="icon" aria-label={`Clear ${low(object)}`} onClick={() => { onPick(null); setQ(''); }}><X size={16} /></button></div>;
   return (
     <div className="picker">
-      <input id={id} autoFocus={autoFocus} type="search" value={q} placeholder={`Find a ${NAME[object].toLowerCase()}`} aria-label={`Find a ${NAME[object].toLowerCase()}`} onChange={(e) => setQ(e.target.value)} />
+      <input id={id} autoFocus={autoFocus} type="search" value={q} placeholder={`Find ${a(object)}`} aria-label={`Find ${a(object)}`} onChange={(e) => setQ(e.target.value)} />
       {dq.trim() && <ul>
         {hits.map((h) => <li key={h.id}><button type="button" onClick={() => { setName(h.title_); setQ(''); onPick({ id: h.id, title: h.title_ }); }}>{h.title_}<small>{h.email ?? h.domain ?? h.links_?.stage ?? h.phone ?? ''}</small></button></li>)}
-        {onCreate && <li><button type="button" className="create" onClick={() => { onCreate(q.trim()); setQ(''); }}>Add “{q.trim()}” as a new {NAME[object].toLowerCase()}</button></li>}
+        {onCreate && <li><button type="button" className="create" onClick={() => { onCreate(q.trim()); setQ(''); }}>Add “{q.trim()}” as a new {low(object)}</button></li>}
         {!hits.length && !onCreate && <li className="none">Nothing found</li>}
       </ul>}
     </div>
@@ -139,7 +144,7 @@ export function CreatePanel({ object, start = {}, linkTo, onClose, onDone }: { o
   const { schema, save } = useApp(), [v, set] = useState<Json>(object === 'task' ? { task_type: 'todo', priority: 'normal', ...start } : object === 'deal' ? { pipeline_id: schema.pipelines[0]?.id, ...start } : start), [busy, setBusy] = useState(false), [all, setAll] = useState(false);
   const fields = schema.fields[object].filter((f) => !f.read_only && (QUICK[object].includes(f.key) || (all && (!f.standard || !['status', 'snoozed_until', 'outcome', 'next_step', 'next_date', 'source_ref'].includes(f.key)))));
   return (
-    <Panel title={`New ${NAME[object].toLowerCase()}`} onClose={onClose}>
+    <Panel title={`New ${low(object)}`} onClose={onClose}>
       <form onSubmit={async (e) => {
         e.preventDefault(); setBusy(true);
         const values = Object.fromEntries(schema.fields[object].filter((f) => v[f.key] != null && v[f.key] !== '').map((f) => [f.key, outgoing(f, v[f.key])]));

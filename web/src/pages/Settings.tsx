@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { type Json, type Obj, api, manage } from '../api';
-import { type Field, NAME, type Stage, day, useRead, when } from '../lib';
+import { type Field, PLURAL, low, MANY, NAME, type Names, type Stage, day, useRead, when } from '../lib';
 import { Empty, FieldRow, Panel, useApp } from '../ui';
 
 const TYPES = [['text', 'Text'], ['longtext', 'Long text'], ['number', 'Number'], ['currency', 'Money'], ['date', 'Date'], ['enum', 'Dropdown'], ['boolean', 'Yes or no'], ['email', 'Email'], ['phone', 'Phone'], ['url', 'Web address']];
@@ -11,7 +11,7 @@ export function Settings({ tab = 'fields' }: { tab?: string }) {
     <>
       <header className="page"><h1>Settings</h1>{!api().demo && <button onClick={async () => { await api().signOut!(); location.reload(); }}>Sign out</button>}</header>
       <nav className="tabs" aria-label="Settings">{TABS.map(([k, n]) => <a key={k} className="button" href={`#/settings/${k}`} aria-current={k === tab ? 'page' : undefined}>{n}</a>)}</nav>
-      {tab === 'pipelines' ? <Pipelines /> : tab === 'bots' ? <Bots /> : tab === 'general' ? <General /> : <Fields />}
+      {tab === 'pipelines' ? <Pipelines /> : tab === 'bots' ? <Bots /> : tab === 'general' ? <><General /><Names key={JSON.stringify(MANY)} /></> : <Fields />}
     </>
   );
 }
@@ -33,7 +33,7 @@ function FieldPanel({ object, f, onClose }: { object: Obj; f: Field | null; onCl
   // an option keeps its stored value when only its name on screen changes nothing else
   const options = () => opts.split('\n').map((s) => s.trim()).filter(Boolean).map((l) => f?.options.find((o) => o.label === l) ?? l);
   return (
-    <Panel title={f ? f.label : `New ${NAME[object].toLowerCase()} field`} onClose={onClose}>
+    <Panel title={f ? f.label : `New ${low(object)} field`} onClose={onClose}>
       <form onSubmit={async (e) => {
         e.preventDefault(); const withOpts = type === 'enum' && !locked && { options: options() };
         if (await save([f ? { op: 'update_field', object, key: f.key, label, ...withOpts } : { op: 'create_field', object, label, type, ...withOpts }], f ? 'Field saved' : 'Field added')) onClose();
@@ -70,7 +70,7 @@ function PipelineBox({ p }: { p: { id: string; name: string; stages: Stage[] } }
   );
 }
 
-const CLASSES = [['details', 'Contact, company and deal details'], ['notes', 'Notes, calls, emails and meetings'], ['tasks', 'Tasks'], ['links', 'Links between records'], ['structure', 'New fields, pipelines, stages and segments']];
+const CLASSES = [['details', 'Details of records'], ['notes', 'Notes, calls, emails and meetings'], ['tasks', 'Tasks'], ['links', 'Links between records'], ['structure', 'New fields, pipelines, stages, segments and workflow drafts']];
 function Bots() {
   const { data } = useRead<Json[]>('bots'), { attempt, schema } = useApp(), [name, setName] = useState(''), [readOnly, setRO] = useState(false), [key, setKey] = useState<{ name: string; key: string } | null>(null), [copied, setCopied] = useState(false);
   return (
@@ -78,7 +78,7 @@ function Bots() {
       <section><h2>What bots may do without asking</h2>
         {CLASSES.map(([k, n]) => <label key={k} className="check"><input type="checkbox" checked={schema.approval[k] === 'auto'} onChange={(e) => void attempt(manage('set', { key: 'approval', value: { ...schema.approval, [k]: e.target.checked ? 'auto' : 'ask' } }), 'Saved')} /> {n}</label>)}
         <p><label>Ask me when a bot adds more than <input className="tiny" type="number" min={0} max={1000} key={schema.bulk_limit} defaultValue={schema.bulk_limit} onBlur={(e) => Number(e.target.value) !== schema.bulk_limit && void attempt(manage('set', { key: 'bulk_limit', value: Number(e.target.value) }), 'Saved')} /> records in an hour</label></p>
-        <p>Deleting and merging always wait for you. A bot that repeats itself or keeps failing is stopped, and Home says why.</p></section>
+        <p>Deleting, merging and starting a workflow always wait for you. A bot that repeats itself or keeps failing is stopped, and Home says why.</p></section>
       <section><h2>Bots with a key</h2>
         <ul className="order">{data?.map((b) => <li key={b.id}><span>{b.name} <small>{b.revoked_at ? `turned off ${day(b.revoked_at)}` : b.paused_at ? `stopped ${when(b.paused_at)}. ${b.paused_why}` : `${b.can_write ? 'reads and writes' : 'only reads'}, ${b.last_used_at ? `last used ${when(b.last_used_at)}` : 'never used'}, ${b.lookups_today} requests today`}</small></span>
           {b.paused_at && !b.revoked_at && <button onClick={() => void attempt(manage('resume_bot', { id: b.id }), `${b.name} can go on`)}>Let it go on</button>}{!b.revoked_at && <button onClick={() => void attempt(manage('revoke_bot', { id: b.id }), `${b.name} can no longer get in`)}>Turn off</button>}</li>)}</ul>
@@ -91,12 +91,23 @@ function Bots() {
   );
 }
 
+/** What things are called on screen. */
+function Names() {
+  const { schema, attempt } = useApp(), names = schema.names ?? {}, [v, set] = useState<Names>(Object.fromEntries((Object.keys(PLURAL) as Obj[]).map((o) => [o, { one: NAME[o], many: MANY[o] }])));
+  return (
+    <section><h2>What things are called</h2><p>Changes the words on your screens only. Bots keep using the plain names and see yours beside them.</p>
+      <form onSubmit={(e) => { e.preventDefault(); void attempt(manage('set', { key: 'names', value: v }), 'Saved'); }}>
+        {(Object.keys(PLURAL) as Obj[]).map((o) => <p key={o} className="actions">{(['one', 'many'] as const).map((k) => <input key={k} required maxLength={30} aria-label={`${o}, ${k === 'one' ? 'one of them' : 'more than one'}`} value={v[o]![k]} onChange={(e) => set({ ...v, [o]: { ...v[o]!, [k]: e.target.value } })} />)}</p>)}
+        <div className="actions"><button>Save names</button>{Object.keys(names).length > 0 && <button type="button" onClick={() => void attempt(manage('set', { key: 'names', value: {} }), 'Back to the plain names')}>Use the plain names</button>}</div></form></section>
+  );
+}
+
 function General() {
   const { schema, attempt } = useApp(), set = (key: string, old: string) => (e: React.FocusEvent<HTMLInputElement>) => { const v = e.target.value.trim(); if (v !== old) void attempt(manage('set', { key, value: v }), 'Saved').then((r) => { if (!r) e.target.value = old; }); };
   return (
     <section>
       <FieldRow field={{ label: 'Time zone' }}>{(i) => <><input id={i} list="tz" defaultValue={schema.timezone} onBlur={set('timezone', schema.timezone)} /><datalist id="tz">{Intl.supportedValuesOf('timeZone').map((z) => <option key={z} value={z} />)}</datalist></>}</FieldRow>
-      <FieldRow field={{ label: 'Currency for new deals' }}>{(i) => <input id={i} maxLength={3} defaultValue={schema.currency} onBlur={set('currency', schema.currency)} />}</FieldRow>
+      <FieldRow field={{ label: 'Currency for new amounts' }}>{(i) => <input id={i} maxLength={3} defaultValue={schema.currency} onBlur={set('currency', schema.currency)} />}</FieldRow>
     </section>
   );
 }

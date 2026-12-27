@@ -1,7 +1,7 @@
 import { Star, X } from 'lucide-react';
 import { useState } from 'react';
 import type { Json, Obj, Op } from '../api';
-import { type Field, NAME, PLURAL, go, hrefOf, money, useRead } from '../lib';
+import { type Field, MANY, NAME, PLURAL, go, hrefOf, money, useRead } from '../lib';
 import { CreatePanel, Empty, FieldRow, Input, Panel, Problem, RecordPicker, Value, outgoing, useApp } from '../ui';
 import { TaskRow } from './Tasks';
 import { Timeline } from './Timeline';
@@ -16,7 +16,7 @@ export function RecordPage({ object, id }: { object: Obj; id: string }) {
   const task = { [`${object}_id`]: rid, links_: { [object]: { title: r.title_ } } };
   return (
     <>
-      <p className="crumb"><a href={`#/${PLURAL[object]}`}>{NAME[object] === 'Company' ? 'Companies' : `${NAME[object]}s`}</a></p>
+      <p className="crumb"><a href={`#/${PLURAL[object]}`}>{MANY[object]}</a></p>
       {data.moved && <p className="notice">This record was merged into the one below.</p>}
       {r.archived_at && <p className="notice">This record is archived. <button onClick={() => void save([{ op: 'restore', object, id: rid }], 'Brought back')}>Bring it back</button></p>}
       <div className="record">
@@ -72,7 +72,7 @@ function Linked({ object: o, from, links }: { object: Obj; from: { object: Obj; 
   const op = (kind: string, id: string, more = {}): Op => ({ op: kind, a: from, b: { object: o, id }, ...more });
   return (
     <section>
-      <h2>{word[0].toUpperCase() + word.slice(1)} <button className="link" onClick={() => setAdding(!adding)}>{adding ? 'Close' : 'Add'}</button></h2>
+      <h2>{MANY[o]} <button className="link" onClick={() => setAdding(!adding)}>{adding ? 'Close' : 'Add'}</button></h2>
       {adding && <RecordPicker object={o} autoFocus onPick={async (x) => { if (x && (await save([op('link', x.id)], 'Linked'))) setAdding(false); }}
         onCreate={(n) => { const [first, ...rest] = n.split(/\s+/); setMaking(o === 'contact' ? { first_name: first, last_name: rest.join(' ') } : { name: n }); }} />}
       <ul className="cards">{links.map((l) => (

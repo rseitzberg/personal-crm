@@ -3,10 +3,17 @@ import { type Json, type Obj, explain, getVersion, onChange, read } from './api'
 
 export type Field = { key: string; label: string; type: string; options: { value: string; label: string }[]; standard: boolean; read_only: boolean };
 export type Stage = { id: string; name: string; kind: 'open' | 'won' | 'lost' };
-export type Schema = { fields: Record<Obj, Field[]>; segments: { id: string; name: string; object: Obj; kind: 'active' | 'static' }[]; pipelines: { id: string; name: string; stages: Stage[] }[]; owners: { id: string; name: string }[]; timezone: string; currency: string; approval: Json; bulk_limit: number };
+export type Schema = { fields: Record<Obj, Field[]>; segments: { id: string; name: string; object: Obj; kind: 'active' | 'static' }[]; pipelines: { id: string; name: string; stages: Stage[] }[]; owners: { id: string; name: string }[]; timezone: string; currency: string; approval: Json; bulk_limit: number; names?: Names };
 
 export const PLURAL: Record<Obj, string> = { contact: 'contacts', company: 'companies', deal: 'deals', task: 'tasks' };
-export const NAME: Record<Obj, string> = { contact: 'Contact', company: 'Company', deal: 'Deal', task: 'Task' };
+/** What things are called on screen. The owner can change it in Settings; addresses and the API keep the words above. */
+const PLAIN = { NAME: { contact: 'Contact', company: 'Company', deal: 'Deal', task: 'Task' }, MANY: { contact: 'Contacts', company: 'Companies', deal: 'Deals', task: 'Tasks' } };
+export const NAME: Record<Obj, string> = { ...PLAIN.NAME }, MANY: Record<Obj, string> = { ...PLAIN.MANY };
+export type Names = Partial<Record<Obj, { one: string; many: string }>>;
+export const callThem = (n: Names = {}) => { for (const o of Object.keys(PLURAL) as Obj[]) { NAME[o] = n[o]?.one ?? PLAIN.NAME[o]; MANY[o] = n[o]?.many ?? PLAIN.MANY[o]; } };
+/** In the middle of a sentence. */
+export const low = (o: Obj, many = false) => (many ? MANY : NAME)[o].toLowerCase();
+export const a = (o: Obj) => `${/^[aeiou]/i.test(NAME[o]) ? 'an' : 'a'} ${low(o)}`;
 export const OBJ = Object.fromEntries(Object.entries(PLURAL).map(([k, v]) => [v, k])) as Record<string, Obj>;
 export const hrefOf = (o: Obj, id: string) => (o === 'task' ? `#/tasks?open=${id}` : `#/${PLURAL[o]}/${id}`);
 

@@ -82,7 +82,8 @@ create function crm.r_news(p jsonb) returns jsonb language sql stable set search
     from crm.changes x where x.id in (select n.id from n order by n.seq desc limit least(coalesce((p ->> 'limit')::int, 20), 50))), '[]'),
     'stopped', (select coalesce(jsonb_agg(jsonb_build_object('id', b.id, 'name', b.name, 'why', b.paused_why, 'at', b.paused_at,
         'change', (select c.id from crm.changes c where c.bot_id = b.id and c.status = 'pending' and c.guard is not null order by c.seq desc limit 1)) order by b.paused_at), '[]')
-      from crm.bots b where b.paused_at is not null and b.revoked_at is null)) $$;
+      from crm.bots b where b.paused_at is not null and b.revoked_at is null),
+    'workflows', (select coalesce(jsonb_agg(jsonb_build_object('id', w.id, 'name', w.name, 'why', w.why)), '[]') from crm.workflows w where w.why is not null and w.archived_at is null)) $$;
 
 -- What the owner sent back to a bot and it has not answered.
 create function crm.r_feedback(p_bot uuid) returns jsonb language sql stable set search_path = '' as $$

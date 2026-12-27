@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import type { Json } from '../api';
-import { day, hrefOf, money, useDebounced, useRead, useStored } from '../lib';
+import { MANY, day, hrefOf, low, money, useDebounced, useRead, useStored } from '../lib';
 import { CreatePanel, Problem, useApp } from '../ui';
 import { FilterBuilder, type Group, countRules, toFilter } from './Filter';
 
@@ -14,10 +14,10 @@ export function Deals() {
   const n = countRules(group);
   return (
     <>
-      <header className="page"><h1>Deals</h1><a className="button" href="#/deals?as=table">Table</a><button className="main" onClick={() => setAdding(true)}>New deal</button></header>
+      <header className="page"><h1>{MANY.deal}</h1><a className="button" href="#/deals?as=table">Table</a><button className="main" onClick={() => setAdding(true)}>New {low('deal')}</button></header>
       <div className="tools">
         {schema.pipelines.length > 1 && <select aria-label="Pipeline" value={pipeline?.id} onChange={(e) => setPid(e.target.value)}>{schema.pipelines.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
-        <input type="search" placeholder="Search deals" aria-label="Search deals" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input type="search" placeholder={`Search ${low('deal', true)}`} aria-label={`Search ${low('deal', true)}`} value={q} onChange={(e) => setQ(e.target.value)} />
         <button aria-expanded={filtering} onClick={() => setFiltering(!filtering)}>Filter{n > 0 && ` (${n})`}</button>
       </div>
       {filtering && <FilterBuilder object="deal" group={group} set={setGroup} />}
