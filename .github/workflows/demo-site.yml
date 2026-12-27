@@ -1,6 +1,7 @@
 name: Demo site
 
 # Puts the CRM with made-up data on this repository's GitHub Pages address after a merge. Public, and nothing in it is private.
+# Under signed-in/ is the same app on the demo database, behind its sign-in. Its address and publishable key are public values.
 # The real CRM is never published here.
 
 on:
@@ -43,9 +44,13 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22, cache: npm }
       - if: steps.pages.outputs.on
-        run: npm ci && npm run build:site
+        run: |
+          npm ci
+          CRM_SITE="$DEMO_DATABASE" npm run build:site && mv dist-site "$RUNNER_TEMP/signed-in"
+          CRM_SITE=demo npm run build:site && mv "$RUNNER_TEMP/signed-in" dist-site/signed-in
         env:
-          CRM_SITE: demo
+          DEMO_DATABASE: https://tjyhrwoqlwvnmgggckqd.supabase.co sb_publishable_z3DPw4_lxLtSmxI88DEfRg_1W7PUOvE
+          VITE_NOTE: Demo database. Made-up people only, please.
       - if: steps.pages.outputs.on
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
       - if: steps.pages.outputs.on

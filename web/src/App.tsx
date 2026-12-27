@@ -62,7 +62,7 @@ function Shell() {
           {!!pinned.length && <div className="pins"><h2>Pinned</h2>{pinned.map((v) => <a key={v.id} href={viewHref(v)}><span>{v.name}</span></a>)}</div>}
         </nav>
         <div className="body">
-          <div className="top"><GlobalSearch />{api().demo && <span className="demo">Made-up data. A reload starts over. Version of {new Date(__BUILT__).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.</span>}</div>
+          <div className="top"><GlobalSearch />{!api().demo && import.meta.env.VITE_NOTE && <span className="demo">{import.meta.env.VITE_NOTE}</span>}{api().demo && <span className="demo">Made-up data. A reload starts over. Version of {new Date(__BUILT__).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.</span>}</div>
           <main>
             {page === '' ? <Home /> : page === 'tasks' ? <Tasks query={query} /> : page === 'review' ? <Review id={id} /> : page === 'settings' ? <Settings tab={id} /> : page === 'segments' ? <Segments /> : page === 'import' ? <Import /> : page === 'meetings' ? <Meetings tab={id} /> : page === 'emails' ? <Emails key={id} id={id} /> : page === 'workflows' ? <Workflows key={id} id={id} />
               : page === 'more' ? <><h1>More</h1><ul className="menu">{nav.filter(([p]) => REST.includes(p)).map(([p, label, Icon]) => <li key={p}><a href={`#/${p}`}><Icon size={20} aria-hidden /> {label}</a></li>)}{pinned.map((v) => <li key={v.id}><a href={viewHref(v)}>{v.name}</a></li>)}</ul></>

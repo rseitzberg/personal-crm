@@ -78,7 +78,7 @@ Once, by the owner:
 3. **GitHub**, this repository, Settings, Environments, `demo` (make it if it is not there), **Add environment secret**: save that line as `CRM_DEMO_DB`.
 4. Run the workflow **Demo database**. It applies the migrations, makes that user the owner and fills in made-up data. From then on it runs by itself when a merge to `main` has new migrations.
 5. Only after that has passed, **Supabase**, API settings, Exposed schemas: **add** `crm_api` and keep everything that is there. (Before the schema exists, this stops the API of the whole project.)
-6. The version on this database asks for a sign-in, so it does not replace the open one: the **Demo site** workflow gets a second build with this project's address and publishable key, under its own path. Not built yet.
+6. The version on this database asks for a sign-in, so it does not replace the open one. The **Demo site** workflow publishes it next to it, under `signed-in/`. It says on every page that it is for made-up people only.
 
 Bots cannot connect to this copy yet: that needs the edge function `crm`, which only someone with rights to the whole project can deploy.
 
