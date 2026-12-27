@@ -14,8 +14,8 @@ export function Home() {
   return (
     <>
       <h1>{new Date(`${d.date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</h1>
-      {d.waiting > 0 && <p className="notice"><a href="#/review">{d.waiting === 1 ? '1 change from a bot is' : `${d.waiting} changes from bots are`} waiting for you</a></p>}
       <Touch t={d.touch} today={d.date} />
+      {d.waiting > 0 && <p className="notice"><a href="#/review">{d.waiting === 1 ? '1 change from a bot is' : `${d.waiting} changes from bots are`} waiting for you</a></p>}
       <News />
       <div className="home">
         <section>
