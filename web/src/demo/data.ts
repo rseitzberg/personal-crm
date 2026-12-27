@@ -67,3 +67,8 @@ export const letters: Op[] = [
   { op: 'create_email', ref: 'e', subject: 'Winter check for {{company.name|your place}}', body: 'Hi {{first_name}},\n\nBefore the cold weeks start I would like to look over the heating at {{company.name|your place}}. Does next week suit you?\n\nBest,\nYour name', to: ['MAYA', 'LUIS'] },
   { op: 'approve_email', id: '$e' }, { op: 'mark_sent', id: '$e', contact: 'LUIS', skip: true },
 ];
+
+export const pages: Op[] = [
+  { op: 'create_booking_page', name: 'Short call', slug: 'short-call', minutes: 30, hours: [1, 2, 3, 4, 5].map((d) => ({ day: d, from: '09:00', to: '16:00' })), place: 'We call you', intro: 'Pick a time that suits you. We talk about what you need and what it would take.' },
+  { op: 'open_booking_page', id: 'short-call' },
+];

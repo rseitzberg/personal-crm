@@ -107,6 +107,13 @@ await step('2000 rows from a bot wait, are approved, and can be undone, without 
   await timed('undo the import', () => rpc('undo', { id: asked.review_id }, token));
   await rpc('manage', { action: 'revoke_bot', args: { id: bot.id } }, token);
 });
+await step('a booking page: closed to all, then open to visitors, who see only free times', async () => {
+  const slug = `call-${tag}`, book = (action, args) => rpc('book', { slug, action, args }), page = { op: 'create_booking_page', ref: 'p', name: 'Call', slug, notice_hours: 0, place: 'secret-place', hours: [1, 2, 3, 4, 5, 6, 7].map((day) => ({ day, from: '09:00', to: '17:00' })) };
+  await rpc('write', { ops: [page], meta: {} }, token); refused(await book('page', {}), 'a closed page'); assert.equal((await rpc('write', { ops: [{ op: 'open_booking_page', id: slug }], meta: {} }, token)).status, 200);
+  const p = await book('page', {}); assert.equal(p.status, 200); assert.deepEqual(Object.keys(p.body).sort(), ['intro', 'last_day', 'minutes', 'name', 'times', 'today']); const at = p.body.times.at(-1), args = { name: 'Vi Sitor', email: `vi-${tag}@x.example`, at };
+  const both = await Promise.all([book('book', args), book('book', { ...args, email: `wo-${tag}@x.example` })]); assert.deepEqual(both.map((r) => r.status).sort(), [200, 400]); // two at once: only one gets the time
+  await rpc('write', { ops: [{ op: 'archive_booking_page', id: slug }], meta: {} }, token); refused(await book('page', {}), 'an archived page');
+});
 await step('signing in on screen: password, scan, code, sign out, code again', async () => {
   const e = { ...process.env, VITE_SUPABASE_URL: url, VITE_SUPABASE_KEY: anon }, dir = '../node_modules/.stack-build';
   execFileSync('npx', ['vite', 'build', 'web', '--outDir', dir, '--emptyOutDir'], { env: e, stdio: 'ignore' });

@@ -13,7 +13,7 @@ const toast = (page: Page, t: string) => expect(page.locator('.toasts')).toConta
 const openContact = async (page: Page, name: string) => { await go(page, '/contacts'); await page.getByRole('link', { name, exact: true }).click(); await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible(); };
 
 test('no screen is wider than the window', async ({ page }) => {
-  for (const h of ['/', '/contacts', '/companies', '/deals', '/deals?as=table', '/tasks', '/review', '/segments', '/emails', '/emails/templates', '/workflows', '/import', '/more', '/settings/fields', '/settings/pipelines', '/settings/bots', '/settings/general']) {
+  for (const h of ['/', '/contacts', '/companies', '/deals', '/deals?as=table', '/tasks', '/review', '/segments', '/emails', '/emails/templates', '/meetings', '/meetings/pages', '/book/short-call', '/workflows', '/import', '/more', '/settings/fields', '/settings/pipelines', '/settings/bots', '/settings/general']) {
     await go(page, h); await expect(page.locator('main h1')).toBeVisible(); await page.waitForTimeout(150);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), h).toBeLessThanOrEqual(0);
   }
@@ -157,6 +157,20 @@ test('things can be called something else', async ({ page }) => {
   await go(page, '/settings/general'); await page.getByLabel('deal, one of them').fill('Opportunity'); await page.getByLabel('deal, more than one').fill('Opportunities'); await page.getByRole('button', { name: 'Save names' }).click(); await toast(page, 'Saved');
   await go(page, '/deals'); await expect(page.getByRole('heading', { name: 'Opportunities', level: 1 })).toBeVisible(); await page.getByRole('button', { name: 'New opportunity' }).click(); await expect(page.getByRole('dialog')).toContainText('New opportunity'); await page.keyboard.press('Escape');
   await go(page, '/settings/general'); await page.getByRole('button', { name: 'Use the plain names' }).click(); await go(page, '/deals'); await expect(page.getByRole('heading', { name: 'Deals', level: 1 })).toBeVisible();
+});
+
+test('meetings: plan one, make a booking page, open it, and book as a visitor', async ({ page }) => {
+  await go(page, '/contacts'); await page.getByRole('link', { name: 'Priya Lindqvist' }).first().click(); await page.getByRole('button', { name: 'Plan meeting' }).click(); const d = page.getByRole('dialog');
+  await expect(d.getByLabel('Title')).toHaveValue('Meeting with Priya Lindqvist'); await expect(d.getByLabel(/^Minutes/)).toHaveValue('30'); await d.getByLabel(/^Due/).fill('2099-03-02T10:00'); await d.getByLabel(/^Place/).fill('Town hall'); await d.getByRole('button', { name: 'Add', exact: true }).click();
+  await go(page, '/meetings'); const row = page.getByRole('listitem').filter({ hasText: 'Meeting with Priya Lindqvist' }); await expect(row).toContainText('30 minutes · Town hall'); await row.getByRole('link', { name: 'Meeting with Priya Lindqvist' }).or(row.getByRole('button', { name: 'Meeting with Priya Lindqvist' })).first().click();
+  await expect(d.getByRole('link', { name: 'Add to Google Calendar' })).toHaveAttribute('href', /action=TEMPLATE&text=Meeting\+with\+Priya\+Lindqvist&dates=20990302T\d{6}Z%2F20990302T\d{6}Z&location=Town\+hall/); await d.getByRole('button', { name: 'Close' }).click();
+  await go(page, '/meetings'); await page.getByRole('link', { name: 'Booking pages' }).click(); await page.getByRole('button', { name: 'New booking page' }).click(); await d.getByLabel('Name', { exact: true }).fill('Roof check'); await expect(d.getByLabel('Address ends in')).toHaveValue('roof-check');
+  await d.getByLabel(/^Place/).fill('At your place'); expect(await d.evaluate((x) => x.scrollWidth - x.clientWidth)).toBeLessThanOrEqual(0); await d.getByRole('button', { name: 'Save' }).click(); const card = page.locator('.change').filter({ hasText: 'Roof check' });
+  await expect(card).toContainText('Closed'); await card.getByRole('button', { name: 'Open to the public' }).click(); await expect(card.getByRole('button', { name: 'Close' })).toBeVisible();
+  await card.getByRole('link').click(); await expect(page.getByRole('heading', { name: 'Roof check' })).toBeVisible(); await expect(page.getByRole('navigation', { name: 'Main' })).toBeHidden();
+  await page.locator('.times button').first().click(); await page.getByLabel('Your name').fill('Omar Reyes'); await page.getByLabel('Email').fill('omar@reyes.example'); await page.getByRole('button', { name: 'Book it' }).click();
+  await expect(page.getByRole('heading', { name: "You're booked" })).toBeVisible(); await expect(page.locator('main')).toContainText('At your place');
+  await page.getByRole('link', { name: 'Back to the CRM' }).click(); await expect(card).toContainText('1 booked'); await go(page, '/meetings'); await expect(page.locator('main')).toContainText('Roof check with Omar Reyes'); await openContact(page, 'Omar Reyes');
 });
 
 test('emails: from a template, preview, approve, mark as sent', async ({ page }) => {

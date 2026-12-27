@@ -1,4 +1,4 @@
-// Everything the app knows about the outside: seven calls, answered by Supabase or, in the demo,
+// Everything the app knows about the outside: eight calls, answered by Supabase or, in the demo,
 // by the same database running inside the browser.
 export type Json = Record<string, any>;
 export type Obj = 'contact' | 'company' | 'deal' | 'task';
@@ -8,7 +8,7 @@ export type Session = { state: 'out' | 'second-step' | 'in' };
 export interface Backend {
   demo: boolean;
   session(): Promise<Session>;
-  rpc(fn: 'read' | 'write' | 'decide' | 'undo' | 'manage' | 'tick', args: Json): Promise<any>;
+  rpc(fn: 'read' | 'write' | 'decide' | 'undo' | 'manage' | 'tick' | 'book', args: Json): Promise<any>;
   signIn?(email: string, password: string): Promise<void>;
   /** The authenticator app step: starts enrolment if there is no app yet. */
   secondStep?(): Promise<{ factorId: string; qr?: string; secret?: string }>;
