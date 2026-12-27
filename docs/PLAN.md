@@ -48,4 +48,4 @@ No real contacts go in before hosting has passed its lock test and a restore tes
 
 ## Open
 
-- Where the real database lives: shared with Quorumplane or separate, and whether sign-in is shared. The owner decides. Until then we use Quorumplane's free demo project, with made-up data only. The owner confirmed this on 2026-12-26; setup waits for Quorumplane's next release.
+- Where the real database lives: shared with Quorumplane or separate, and whether sign-in is shared. The owner decides. Until then we use Quorumplane's free demo project, with made-up data only. The owner confirmed this on 2026-12-26; the setup steps are in [HOSTING.md](HOSTING.md).
