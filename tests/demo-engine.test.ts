@@ -182,7 +182,7 @@ async function calls(call: Call) {
   await write([{ op: 'consent', id: t, state: 'asked' }]); const yes = await write([{ op: 'consent', id: t, state: 'agreed' }]);
   await record('task', t); await record('contact', p); await record('company', c);
   await call('undo', { id: yes.review_id }); await record('task', t); await record('contact', p);
-  await write([{ op: 'update', object: 'task', id: t, values: { transcript: 'The Budgets are set. We start next year! We know C++, a start.\nBye' } }, { op: 'complete_task', id: t, outcome: 'reached' }]);
+  await write([{ op: 'update', object: 'task', id: t, values: { transcript: 'The Budgets are set. We start next year! We know C++, a start.\nBye', called_from: 'Sales line, 312 555 0151' } }, { op: 'complete_task', id: t, outcome: 'reached' }]);
   await record('task', t);
   seen.push((await read('timeline', { object: 'task', id: t })).items.map((i: any) => [i.kind, (i.data.changes ?? []).map((x: any) => x.field)]).sort());
   const other = (await write([{ op: 'create', object: 'company', values: { name: 'Cedar U' } }])).results[0].id;
@@ -190,6 +190,9 @@ async function calls(call: Call) {
   await write([{ op: 'unfollow', object: 'company', id: other, bot: 'Watcher' }]); await record('company', other);
   for (const bad of [{ op: 'consent', id: t, state: 'maybe' }, { op: 'follow', object: 'task', id: t, bot: 'Scout' }, { op: 'follow', object: 'contact', id: p, bot: 'Nobody' }, { op: 'unfollow', object: 'contact', id: p, bot: 'Scout' }, { op: 'update', object: 'task', id: t, values: { consent: 'agreed' } }])
     seen.push(await write([bad]).then(() => 'let in', (e: Error) => e.message.replace(/^step \d+: /, '').split(':')[0]));
+  for (const value of [[{ name: 'Sales line', number: '312 555 0151' }], [{ name: 'No number' }], 'none'])
+    seen.push(await call('manage', { action: 'set', args: { key: 'call_numbers', value } }).then(() => 'let in', (e: Error) => e.message.split(':')[0]));
+  seen.push((await read('schema')).call_numbers, (await read('record', { object: 'task', id: t })).record.called_from);
   return JSON.parse(JSON.stringify(seen));
 }
 

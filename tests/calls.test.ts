@@ -97,3 +97,18 @@ test('follows move with a merge', async () => {
   await c.write([{ op: 'merge', object: 'contact', keep: a, lose: b }]);
   expect((await c.read('record', { object: 'contact', id: a })).followers).toEqual(['Scout']);
 });
+
+test('the numbers to call from are the owner\'s setting, and a call keeps the one it used', async () => {
+  const c = await bots(), r = await c.call('crm_plan_call', c.scout, plan), id = r.call_id;
+  expect((await c.read('schema')).call_numbers).toEqual([]);
+  const numbers = [{ name: 'My iPhone', number: '+1 312 555 0150' }, { name: 'Sales line', number: '+1 312 555 0151' }];
+  await c.manage('set', { key: 'call_numbers', value: numbers });
+  expect((await c.read('schema')).call_numbers).toEqual(numbers);
+  for (const value of ['312 555 0150', [{ name: 'No number' }], [{ name: '', number: '312 555 0150' }], [{ name: 'Words', number: 'call me' }], Array(11).fill(numbers[0])])
+    await expect(c.manage('set', { key: 'call_numbers', value })).rejects.toThrow(/bad_value/);
+  const used = 'Sales line, +1 312 555 0151';
+  await c.write([{ op: 'update', object: 'task', id, values: { called_from: used } }, { op: 'complete_task', id, outcome: 'reached' }]);
+  // a number swapped later does not change what the call says
+  await c.manage('set', { key: 'call_numbers', value: [numbers[0]] });
+  expect((await c.rec('task', id)).called_from).toBe(used);
+});

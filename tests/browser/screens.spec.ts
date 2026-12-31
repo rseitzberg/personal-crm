@@ -267,6 +267,8 @@ test('calls: the next one, consent, what came up, finish, and who hears about it
   await page.getByRole('button', { name: 'Skip: Call Luis about the other quote' }).click(); await expect(queued.first()).toContainText('Call Luis');
   await page.getByRole('link', { name: 'Call Priya about the maintenance contract' }).click();
   await expect(page.getByRole('heading', { name: 'Call Priya about the maintenance contract', level: 1 })).toBeVisible();
+  const from = page.getByLabel('Call from'); await expect(from).toHaveValue('My iPhone, +1 312 555 0150'); await expect(page.locator('main')).not.toContainText('our own phone line');
+  await from.selectOption('Sales line, +1 312 555 0151'); await expect(page.locator('main')).toContainText('our own phone line');
   const rec = page.getByRole('region', { name: 'Recording' });
   await rec.getByRole('button', { name: 'They agreed' }).click(); await expect(rec).toContainText('They agreed to be recorded');
   await rec.getByRole('button', { name: 'They took it back' }).click(); await expect(rec.getByRole('alert')).toContainText('Do not record');
@@ -280,8 +282,16 @@ test('calls: the next one, consent, what came up, finish, and who hears about it
   await page.getByRole('button', { name: 'Finish call' }).click(); await toast(page, 'Call logged');
   await go(page, '/tasks'); await page.getByRole('button', { name: 'Completed' }).click(); await page.getByRole('link', { name: 'Call Priya about the maintenance contract' }).click();
   await page.getByRole('dialog').getByRole('link', { name: 'Open call screen' }).click();
-  await expect(page.getByLabel('Transcript')).toHaveValue(/budget is tight/);
+  await expect(page.getByLabel('Transcript')).toHaveValue(/budget is tight/); await expect(page.getByLabel('Call from')).toHaveValue('Sales line, +1 312 555 0151');
   const hears = page.getByRole('region', { name: 'Who hears about it' }); await expect(hears).toContainText('Scout'); await expect(hears).toContainText('Inbox helper'); await expect(hears).toContainText('waiting for it to be read');
+});
+
+test('the numbers to call from can be changed', async ({ page }) => {
+  await go(page, '/settings/general'); const box = page.getByLabel('Numbers you call from');
+  await expect(box).toHaveValue('My iPhone: +1 312 555 0150\nSales line: +1 312 555 0151');
+  await box.fill('My iPhone: +1 312 555 0150\nNew sales line: +1 312 555 0152'); await box.blur(); await toast(page, 'Saved');
+  await go(page, '/calls'); await page.getByRole('link', { name: 'Call Priya about the maintenance contract' }).click();
+  await expect(page.getByLabel('Call from').locator('option')).toHaveText(['My iPhone, +1 312 555 0150', 'New sales line, +1 312 555 0152']);
 });
 
 test('bots following a record: add one and stop it', async ({ page }) => {

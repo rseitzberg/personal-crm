@@ -105,13 +105,17 @@ function Names() {
   );
 }
 
+// a line without a colon gets no number, which is refused with the reason
+const parseNumbers = (text: string) => text.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(':'); return { name: (i < 0 ? l : l.slice(0, i)).trim(), number: i < 0 ? '' : l.slice(i + 1).trim() }; });
 function General() {
   const { schema, attempt } = useApp(), set = (key: string, old: string) => (e: React.FocusEvent<HTMLInputElement>) => { const v = e.target.value.trim(); if (v !== old) void attempt(manage('set', { key, value: v }), 'Saved').then((r) => { if (!r) e.target.value = old; }); };
+  const numbers = schema.call_numbers.map((n) => `${n.name}: ${n.number}`).join('\n');
   return (
     <section>
       <FieldRow field={{ label: 'Time zone' }}>{(i) => <><input id={i} list="tz" defaultValue={schema.timezone} onBlur={set('timezone', schema.timezone)} /><datalist id="tz">{Intl.supportedValuesOf('timeZone').map((z) => <option key={z} value={z} />)}</datalist></>}</FieldRow>
       <FieldRow field={{ label: 'Ask me to check details after this many days' }}>{(i) => <input id={i} className="tiny" type="number" min={1} max={3650} key={schema.check_days} defaultValue={schema.check_days} onBlur={(e) => Number(e.target.value) !== schema.check_days && void attempt(manage('set', { key: 'check_days', value: Number(e.target.value) }), 'Saved').then((r) => { if (!r) e.target.value = String(schema.check_days); })} />}</FieldRow>
       <FieldRow field={{ label: 'Currency for new amounts' }}>{(i) => <input id={i} maxLength={3} defaultValue={schema.currency} onBlur={set('currency', schema.currency)} />}</FieldRow>
+      <FieldRow field={{ label: 'Numbers you call from, one per line as name: number. Put this phone\u2019s own number first.' }}>{(i) => <textarea id={i} rows={3} key={numbers} defaultValue={numbers} onBlur={(e) => e.target.value.trim() !== numbers && void attempt(manage('set', { key: 'call_numbers', value: parseNumbers(e.target.value) }), 'Saved')} />}</FieldRow>
     </section>
   );
 }
