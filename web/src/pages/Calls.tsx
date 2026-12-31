@@ -63,15 +63,20 @@ function Call({ data }: { data: Json }) {
   const { schema, save } = useApp(), person = t.links_.contact, company = t.links_.company, phone = t.links_.phone;
   const [said, setSaid] = useState<string>(t.transcript ?? ''), [findings, setFindings] = useState<string>(t.findings ?? ''), [notes, setNotes] = useState('');
   const [outcome, setOutcome] = useState<string>(t.outcome ?? ''), [next, setNext] = useState<string>(t.next_step ?? ''), [on, setOn] = useState<string>(t.next_date ?? ''), [word, setWord] = useState('');
+  // the number a call is made from; a call not finished yet starts on this phone's own, the first one
+  const numbers = schema.call_numbers.map((n) => `${n.name}, ${n.number}`), [from, setFrom] = useState<string>(t.called_from ?? '');
+  const shown = from || (done ? '' : numbers[0] ?? ''), choices = shown && !numbers.includes(shown) ? [...numbers, shown] : numbers;
   const field = (k: string) => schema.fields.task.find((f) => f.key === k)!;
   const update = (values: Json, msg?: string) => save([{ op: 'update', object: 'task', id, values }], msg);
   const hits = matched(said, list(t.watch_words)), asked = list(t.asked), questions = textLines(t.questions);
   // a cue card is "words: what to show"; several words may be split by commas
   const cues = textLines(t.cues).map((line) => { const i = line.indexOf(':'), words = i < 0 ? [] : line.slice(0, i).split(',').map((s) => s.trim()).filter(Boolean); return { words, show: i < 0 ? line : line.slice(i + 1).trim(), hit: matched(said, words).some((m) => m.lines.length) }; });
-  const values = () => ({ ...(said !== (t.transcript ?? '') && { transcript: said }), ...(findings !== (t.findings ?? '') && { findings }) });
-  const finish = () => save([
-    ...(Object.keys(values()).length ? [{ op: 'update', object: 'task', id, values: values() }] : []),
-    { op: 'complete_task', id, text: notes, ...(outcome && { outcome }), ...(next && { next_step: next }), ...(on && { next_date: on }) }], 'Call logged');
+  const values = () => ({ ...(said !== (t.transcript ?? '') && { transcript: said }), ...(findings !== (t.findings ?? '') && { findings }), ...(from !== (t.called_from ?? '') && { called_from: from || null }) });
+  const finish = () => {
+    const logged = { ...values(), ...(shown !== (t.called_from ?? '') && { called_from: shown }) };
+    return save([...(Object.keys(logged).length ? [{ op: 'update', object: 'task', id, values: logged }] : []),
+      { op: 'complete_task', id, text: notes, ...(outcome && { outcome }), ...(next && { next_step: next }), ...(on && { next_date: on }) }], 'Call logged');
+  };
   const consent = (state: string, label: string) => <button aria-pressed={t.consent === state} onClick={() => void save([{ op: 'consent', id, state }], 'Consent noted')}>{label}</button>;
   return (
     <div className="day">
@@ -81,6 +86,9 @@ function Call({ data }: { data: Json }) {
         {[person && ['contact', person], company && ['company', company], t.links_.deal && ['deal', t.links_.deal]].filter(Boolean).map((x, i) => { const [o, r] = x as [Obj, Json]; return <span key={r.id}>{i > 0 && ' · '}<a href={hrefOf(o, r.id)}>{r.title}</a></span>; })}
         {' · '}{done ? `Done ${when(t.completed_at)}` : t.due_at ? when(t.due_at) : 'In the queue'}{t.source_agent && <> · <By who={t.source_agent} kind="bot" /></>}
       </p>
+      {choices.length > 0 && <FieldRow field={{ label: 'Call from' }}>{(i) => <select id={i} value={shown} onChange={(e) => setFrom(e.target.value)}>
+        {done && <option value="">Not noted</option>}{choices.map((n) => <option key={n}>{n}</option>)}</select>}</FieldRow>}
+      {!done && shown !== (numbers[0] ?? '') && <p><small>Your phone still dials from its own number. Calling from this one needs our own phone line, which comes with hosting, so for now this only notes your choice.</small></p>}
       <p className="actions">
         {phone ? <a className="button main" href={tel(phone)}><Phone size={16} aria-hidden /> Call {phone}</a>
           : <span>No phone number yet.{person && <> <a href={hrefOf('contact', person.id)}>Add one</a></>}</span>}

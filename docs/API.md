@@ -137,6 +137,7 @@ A meeting is a task with `"task_type": "meeting"`: `due_at` is the start, `minut
 - `crm_plan_call` gives the owner a call: the company and person (with any field you know for them; what is already there is kept), `reason`, `script`, and `due` for a time or none for the queue. `priority` orders the queue.
 - A task can also say what the call should cover: `watch_words` (words or phrases to look for), `watch_notes` (what to note), `cues` (lines `words: what to show`), `questions` (one per line) and `report_to` (other bots to tell).
 - The owner records consent during the call with `{"op": "consent", "id": task, "state": "asked" | "agreed" | "refused" | "withdrawn"}`. It is kept with its times on the task (`consent_log`) and shows on the contact. Bots cannot send it.
+- The owner's numbers are a setting; `schema` lists them as `call_numbers` (`name`, `number`). A task's `called_from` keeps the one a call was made from, as `name, number`, so a number swapped later does not rewrite history. It is a note only: the phone still dials from its own number until there is a calling line.
 - After the call the task holds `outcome`, `next_step`, `next_date`, `transcript` (pasted in, up to 200,000 characters), `findings` (what the call covered) and `asked` (the questions that were asked). `record` of a task also answers with `matched`, the lines of the transcript that hold each watch word, and `told`, the bots that hear about it.
 
 ## Following and reports

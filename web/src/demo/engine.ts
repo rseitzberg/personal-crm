@@ -6,6 +6,7 @@ import importSql from '../../../supabase/migrations/20261226220150_import_and_se
 import tablesSql from '../../../supabase/migrations/20261226220000_tables.sql?raw';
 import touchSql from '../../../supabase/migrations/20261226220700_keeping_in_touch.sql?raw';
 import callsSql from '../../../supabase/migrations/20261231010000_calls.sql?raw';
+import callFromSql from '../../../supabase/migrations/20261231020000_call_from.sql?raw';
 import { matched } from '../words';
 
 type Row = Json & { id: string };
@@ -30,12 +31,12 @@ const HEADS = Object.fromEntries(['person', 'firm'].map((n) => [n, JSON.parse(im
 /** The other side of a relation: a mother's other side is a child. */
 const BACKS = JSON.parse(touchSql.match(/backs jsonb := '({[^']*})'/)![1]) as Record<string, string>;
 /** The built-in fields, read from the migration so that there is one list. */
-const builtIn = () => [...`${tablesSql}\n${touchSql}\n${callsSql}`.matchAll(/^\s*\('(contact|company|deal|task)','(\w+)','((?:[^']|'')*)','(\w+)',(\d+),'(\[.*?\])',(true|false),(true|false)\)/gm)]
+const builtIn = () => [...`${tablesSql}\n${touchSql}\n${callsSql}\n${callFromSql}`.matchAll(/^\s*\('(contact|company|deal|task)','(\w+)','((?:[^']|'')*)','(\w+)',(\d+),'(\[.*?\])',(true|false),(true|false)\)/gm)]
   .map(([, object, key, label, type, position, options, , ro]) => ({ id: uuid(), object, key, label: label.replaceAll("''", "'"), type, position: +position, options: JSON.parse(options), standard: true, read_only: ro === 'true', archived_at: null }));
 
 export function createEngine(ownerId: string) {
   const db: Record<string, Map<string, Row>> = Object.fromEntries(['contacts', 'companies', 'deals', 'tasks', 'links', 'fields', 'pipelines', 'stages', 'activities', 'activity_links', 'views', 'bots', 'segments', 'segment_members', 'workflows', 'templates', 'emails', 'email_people', 'booking_pages', 'relations', 'dates', 'follows'].map((t) => [t, new Map()]));
-  const settings: Json = { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago', currency: 'USD', bulk_limit: 10, check_days: 365, approval: { details: 'auto', notes: 'auto', tasks: 'auto', links: 'auto', structure: 'auto' }, names: {} };
+  const settings: Json = { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago', currency: 'USD', bulk_limit: 10, check_days: 365, call_numbers: [], approval: { details: 'auto', notes: 'auto', tasks: 'auto', links: 'auto', structure: 'auto' }, names: {} };
   const changes: Json[] = [];
   let log: Touched[] | null = null, who = { kind: 'owner', name: 'You' }, seq = 0, quiet = false, importing = '', deciding = '', undoing = false;
   const all = (t: string) => [...db[t].values()], live = (t: string) => all(t).filter((r) => !r.archived_at);
@@ -934,6 +935,7 @@ export function createEngine(ownerId: string) {
       if (p.key === 'bulk_limit' && !(Number.isInteger(p.value) && p.value >= 0 && p.value <= 1000)) fail('bad_value: use a whole number from 0 to 1000');
       if (p.key === 'names' && Object.entries(p.value as Json).some(([k, v]) => !TBL[k] || ![v.one, v.many].every((x) => x?.trim() && x.length <= 30))) fail('bad_value: give each kind a name for one and for many, up to 30 letters');
       if (p.key === 'check_days' && !(Number.isInteger(p.value) && p.value >= 1 && p.value <= 3650)) fail('bad_value: use a whole number of days from 1 to 3650');
+      if (p.key === 'call_numbers' && !(Array.isArray(p.value) && p.value.length <= 10 && p.value.every((n: Json) => n?.name?.trim() && n.name.length <= 40 && /^[+0-9 ().-]{3,30}$/.test(n.number ?? '')))) fail('bad_value: give up to 10 numbers, each with a short name and a phone number');
       settings[p.key] = p.value; return { [p.key]: p.value };
     },
   };

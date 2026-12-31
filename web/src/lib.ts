@@ -5,7 +5,7 @@ export type Field = { key: string; label: string; type: string; options: { value
 export type Stage = { id: string; name: string; kind: 'open' | 'won' | 'lost' };
 /** `sales` off: no money, winning or losing. `item`: what one thing in it is called, if not the usual word for a deal. */
 export type Pipeline = { id: string; name: string; sales: boolean; item: string | null; stages: Stage[] };
-export type Schema = { fields: Record<Obj, Field[]>; segments: { id: string; name: string; object: Obj; kind: 'active' | 'static' }[]; pipelines: Pipeline[]; owners: { id: string; name: string }[]; timezone: string; currency: string; approval: Json; bulk_limit: number; check_days: number; names?: Names };
+export type Schema = { fields: Record<Obj, Field[]>; segments: { id: string; name: string; object: Obj; kind: 'active' | 'static' }[]; pipelines: Pipeline[]; owners: { id: string; name: string }[]; timezone: string; currency: string; approval: Json; bulk_limit: number; check_days: number; call_numbers: { name: string; number: string }[]; names?: Names };
 
 export const PLURAL: Record<Obj, string> = { contact: 'contacts', company: 'companies', deal: 'deals', task: 'tasks' };
 /** What things are called on screen. The owner can change it in Settings; addresses and the API keep the words above. */
