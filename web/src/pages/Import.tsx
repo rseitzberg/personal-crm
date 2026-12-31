@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { parseCsv } from '../../../supabase/functions/crm/csv';
 import { type Json, type Obj, type Op, explain, tryOut, undo } from '../api';
+import { parseVcf } from '../files';
 import { type Schema, useRead, when } from '../lib';
 import { By, Empty, FieldRow, Problem, useApp } from '../ui';
 
-type File_ = { name: string; columns: string[]; rows: string[][] };
+type File_ = { name: string; columns: string[]; rows: string[][]; cards: boolean };
 export function Totals({ s, waiting }: { s: Json; waiting?: boolean }) {
   const parts = [[s.contacts_created, 'new contacts'], [s.companies_created, 'new companies'], [s.records_updated, 'updated'], [s.associations_created, 'linked'], [s.rows_already_here, 'already here, left alone'], [s.rows_failed, 'rows left out']].filter(([n]) => n > 0);
   return (
@@ -23,10 +24,10 @@ export function Import() {
     if (/\.(xlsx?|numbers|ods)$/i.test(f.name)) return setBad('That is a spreadsheet file. In your spreadsheet, choose Download or Save as, then CSV, and pick that file here.');
     const bytes = await f.arrayBuffer(); let text: string;
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { text = new TextDecoder('windows-1252').decode(bytes); }
-    const t = parseCsv(text);
-    if (!t.rows.length) return setBad('No rows found in that file. It needs a line of headings and at least one row.');
-    if (t.rows.length > 2000) return setBad(`That file has ${t.rows.length.toLocaleString()} rows. The most at a time is 2,000, so please split it.`);
-    setFile({ name: f.name.replace(/\.[^.]+$/, ''), ...t });
+    const cards = /\.vcf$/i.test(f.name) || /^\uFEFF?\s*BEGIN:VCARD/i.test(text), t = cards ? parseVcf(text) : parseCsv(text);
+    if (!t.rows.length) return setBad(cards ? 'No contact cards found in that file.' : 'No rows found in that file. It needs a line of headings and at least one row.');
+    if (t.rows.length > 2000) return setBad(`That file has ${t.rows.length.toLocaleString()} ${cards ? 'cards' : 'rows'}. The most at a time is 2,000, so please split it.`);
+    setFile({ name: f.name.replace(/\.[^.]+$/, ''), cards, ...t });
   };
   if (file) return <Match key={file.name} file={file} cancel={() => setFile(null)} done={(s) => { setFile(null); setDone(s); }} />;
   return (
@@ -35,9 +36,9 @@ export function Import() {
       {done && <section className="change" role="status"><h2>{done.name} is in</h2><Totals s={done} /><p>{done.segment_id && <><a href={`#/${done.contacts_created || !done.companies_created ? 'contacts' : 'companies'}?segment=${done.segment_id}`}>Open the segment</a> · </>}<a href="#/contacts">See your contacts</a></p></section>}
       <Problem text={bad} />
       <div className={over ? 'drop over' : 'drop'} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); void open(e.dataTransfer.files[0]); }}>
-        <label htmlFor="csv"><b>Choose a CSV file</b> of contacts, companies, or both</label>
-        <p><input id="csv" type="file" accept=".csv,.tsv,.txt,text/csv" onChange={(e) => void open(e.target.files?.[0])} /></p>
-        <small>Exports from Google Contacts, HubSpot, Excel and Google Sheets work. Nothing is saved until you have seen what will happen.</small>
+        <label htmlFor="csv"><b>Choose a CSV or contact card file</b> of contacts, companies, or both</label>
+        <p><input id="csv" type="file" accept=".csv,.tsv,.txt,.vcf,text/csv,text/vcard,text/x-vcard" onChange={(e) => void open(e.target.files?.[0])} /></p>
+        <small>CSV exports from Google Contacts, HubSpot, Excel and Google Sheets work, and so do .vcf cards from a phone or address book. Photos on cards are left out. Nothing is saved until you have seen what will happen.</small>
       </div>
       <History />
     </>
@@ -80,7 +81,7 @@ function Match({ file, cancel, done }: { file: File_; cancel: () => void; done: 
     <>
       <p className="crumb"><button className="link" onClick={cancel}>Choose another file</button></p>
       <h1>Match the columns</h1>
-      <p>{file.rows.length.toLocaleString()} {file.rows.length === 1 ? 'row' : 'rows'} in {file.name}. Check where each column goes. People are matched by email, then phone; companies by domain, then phone, then name.</p>
+      <p>{file.rows.length.toLocaleString()} {file.cards ? 'card' : 'row'}{file.rows.length === 1 ? '' : 's'} in {file.name}. Check where each column goes. People are matched by email, then phone; companies by domain, then phone, then name.</p>
       <table className="map"><thead><tr><th>Column</th><th>Goes to</th><th>If there is a value already</th></tr></thead><tbody>{file.columns.map((c, i) => (
         <tr key={i}><th scope="row">{c || `Column ${i + 1}`}<small>{file.rows.map((r) => r[i]).filter(Boolean).slice(0, 2).join(', ').slice(0, 80)}</small></th>
           <td><select aria-label={`${c} goes to`} value={map[i] ?? ''} onChange={(e) => (e.target.value.startsWith('new:') ? void make(i, e.target.value.slice(4) as Obj) : set(i, e.target.value || null))}>
