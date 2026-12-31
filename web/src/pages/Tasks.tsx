@@ -2,6 +2,7 @@ import { Calendar, CheckSquare, Mail, Phone } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Json } from '../api';
 import { go, hrefOf, toCalendar, useRead, when } from '../lib';
+import { callHref } from './Calls';
 import { By, CreatePanel, Empty, FieldRow, Input, Panel, Problem, outgoing, useApp } from '../ui';
 
 const ICON: Record<string, any> = { call: Phone, email: Mail, meeting: Calendar, todo: CheckSquare };
@@ -70,7 +71,7 @@ function TaskPanel({ id, onClose }: { id: string; onClose: () => void }) {
   return (
     <Panel title={t.title} onClose={onClose}>
       {t.source_agent && <div className="from-bot"><p>Queued by <By who={t.source_agent} kind="bot" /></p>{t.reasoning && <><h3>Why</h3><p className="long">{t.reasoning}</p></>}{t.suggested_script && <><h3>Talking points</h3><p className="long">{t.suggested_script}</p></>}</div>}
-      {t.links_.phone && t.task_type === 'call' && <p><a className="button main" href={`tel:${t.links_.phone.replace(/[^\d+]/g, '')}`}><Phone size={16} aria-hidden /> Call {t.links_.phone}</a></p>}
+      {t.task_type === 'call' && <p className="actions">{t.links_.phone && <a className="button main" href={`tel:${t.links_.phone.replace(/[^\d+]/g, '')}`}><Phone size={16} aria-hidden /> Call {t.links_.phone}</a>}<a className="button" href={callHref(id)}>Open call screen</a></p>}
       {t.task_type === 'meeting' && t.due_at && <p className="actions">{t.place && <Place at={t.place} />}{!done && <a className="button" href={toCalendar(t)} target="_blank" rel="noreferrer noopener">Add to Google Calendar</a>}</p>}
       {!done && <form className="finish" onSubmit={async (e) => { e.preventDefault(); if (await save([{ op: 'complete_task', id, text: said, ...(outcome && { outcome }) }], 'Task done')) onClose(); }}>
         {t.task_type === 'call' && <FieldRow field={{ label: 'How did it go?' }}>{(i) => <Input id={i} field={f('outcome')} value={outcome} onChange={(x) => setOutcome(x ?? '')} />}</FieldRow>}

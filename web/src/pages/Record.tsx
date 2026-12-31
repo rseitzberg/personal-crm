@@ -46,6 +46,7 @@ export function RecordPage({ object, id }: { object: Obj; id: string }) {
         <aside className="right">
           {ENDS.filter((o) => o !== object).map((o) => <Linked key={o} object={o} from={{ object, id: rid }} links={data.links.filter((l: Json) => l.object === o)} />)}
           {object === 'contact' && <Dates id={rid} list={data.dates} />}
+          {object !== 'task' && <Followers from={{ object, id: rid }} list={data.followers} />}
           {object === 'contact' && <Relations id={rid} title={r.title_} list={data.relations} />}
           {data.segments.length > 0 && <section><h2>Segments</h2><p>{data.segments.map((s: Json, i: number) => <span key={s.id}>{i > 0 && ', '}<a href={`#/${PLURAL[object]}?segment=${s.id}`}>{s.name}</a></span>)}</p></section>}
           <section><h2>Open tasks</h2><ul className="tasks">{data.open_tasks.map((t: Json) => <TaskRow key={t.id} t={t} />)}</ul>{!data.open_tasks.length && <Empty>None.</Empty>}</section>
@@ -93,6 +94,22 @@ function Linked({ object: o, from, links }: { object: Obj; from: { object: Obj; 
       {!links.length && !adding && <Empty>None linked.</Empty>}
       {links.length > 0 && <a href={`#/${word}?as=table&linked=${from.object}&id=${from.id}`}>View all in a table</a>}
       {making && <CreatePanel object={o} start={o === 'deal' ? { pipeline_id: schema.pipelines[0]?.id, ...making } : making} linkTo={from} onClose={() => { setMaking(null); setAdding(false); }} />}
+    </section>
+  );
+}
+
+/** Bots told what happens with this record: finished tasks, calls, emails, meetings and messages. */
+function Followers({ from, list }: { from: { object: Obj; id: string }; list: string[] }) {
+  const { save } = useApp(), [adding, setAdding] = useState(false), { data } = useRead<Json[]>(adding ? 'bots' : null);
+  const rest = (data ?? []).filter((b) => !b.revoked_at && !list.includes(b.name));
+  return (
+    <section aria-label="Bots following">
+      <h2>Bots following <button className="link" onClick={() => setAdding(!adding)}>{adding ? 'Close' : 'Add'}</button></h2>
+      {adding && <select aria-label="Bot to add" value="" onChange={async (e) => { if (await save([{ op: 'follow', ...from, bot: e.target.value }], 'Following')) setAdding(false); }}>
+        <option value="">Choose a bot</option>{rest.map((b) => <option key={b.id}>{b.name}</option>)}</select>}
+      <ul className="cards">{list.map((name) => <li key={name}><div>{name}</div>
+        <button className="icon" aria-label={`Stop ${name} following`} title="Stop following" onClick={() => void save([{ op: 'unfollow', ...from, bot: name }], 'No longer following')}><X size={16} /></button></li>)}</ul>
+      {!list.length && !adding && <Empty>None.</Empty>}
     </section>
   );
 }

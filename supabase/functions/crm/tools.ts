@@ -21,6 +21,8 @@ export const OPS = `Operations, run in order, all or nothing:
 - {"op":"confirm","object":"contact"|"company","id":...} says their details are still right, which takes them off the list in crm_check. Only confirm what you have checked, and say where in the reason. "at" says when, if it was not just now.
 - {"op":"log","kind":"note"|"call"|"email"|"meeting"|"text"|"social","text":...,"on":[{"object":...,"id":...}],"at":ISO time,"outcome":...,"source_url":...,"direction":"in"|"out"}  "text" is a text message. "social" is a message on a social network and also needs "network", such as "WhatsApp" or "Instagram". direction: "in" is from them, "out" is from the owner.
 - {"op":"complete_task","id":...,"outcome":"reached"|"voicemail"|"no_answer"|"wrong_number","text":...,"next_step":...,"next_date":...}
+- {"op":"follow"|"unfollow","object":"contact"|"company"|"deal","id":...}: you then get a report of every task finished and every call, email, meeting or message written down there (crm_reports). For a company that includes the people linked to it. A bot follows for itself; the owner can say "bot":name.
+- A task can carry what a call should cover: "watch_words" (words or phrases to look for in the transcript), "watch_notes" (what to note from the call), "cues" (lines "words: what to show the owner"), "questions" (one per line), "report_to" (names of other bots to tell the result). Recording consent is the owner's to record.
 - {"op":"create_field","object":...,"label":...,"type":"text"|"longtext"|"number"|"currency"|"date"|"enum"|"boolean"|"email"|"phone"|"url","options":["A","B"]}; {"op":"update_field","object":...,"key":...,"label":...,"options":[...]}
 - {"op":"create_pipeline","name":...,"stages":["New","Talking","Won","Lost"]}; for things that are not sales add "sales":false (it gets Done and Dropped instead of Won and Lost, and stays out of the money and sales reports) and "item":"Project", what one of them is called; what is in it is still a deal here; {"op":"update_pipeline","id":...,"name":...,"stage_order":[ids]}; {"op":"create_stage","pipeline_id":...,"name":...}; {"op":"update_stage","id":...,"name":...}
 - {"op":"create_segment","name":...,"object":"contact"|"company"|"deal","filter":f} keeps itself up to date (filter as in crm_list); with "kind":"static" it keeps today's matches, or the ids in "records". {"op":"update_segment","id":...,"name":...,"filter":f}; {"op":"segment_add"|"segment_remove","id":...,"records":[ids]} for static ones
@@ -37,15 +39,18 @@ Use "$name" as an id to point at an earlier step's "ref". Tasks take contact_id,
 const split = (name = '') => { const p = name.trim().split(/\s+/); return p.length > 1 ? { first_name: p.slice(0, -1).join(' '), last_name: p.at(-1) } : { first_name: p[0] || undefined }; };
 const drop = (o: Json) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== ''));
 
+const lines = (v: any) => (Array.isArray(v) ? v.join('\n') : v);
 function planCall(a: Json): [string, Json] {
   if (!a.company?.name && !a.person) throw new Error('bad_value: give a company or a person');
   const ops: Json[] = [];
-  if (a.company?.name) ops.push({ op: 'upsert', object: 'company', ref: 'company', keep_existing: true, values: drop({ name: a.company.name, website: a.company.website, phone: a.company.phone }) });
-  if (a.person) ops.push({ op: 'upsert', object: 'contact', ref: 'person', keep_existing: true, values: drop({ ...split(a.person.name), job_title: a.person.role, phone: a.person.phone, email: a.person.email }) });
+  // anything else said about them goes into the field of that name; keep_existing leaves what is there alone
+  if (a.company?.name) ops.push({ op: 'upsert', object: 'company', ref: 'company', keep_existing: true, values: drop(a.company) });
+  if (a.person) { const { name, role, ...more } = a.person; ops.push({ op: 'upsert', object: 'contact', ref: 'person', keep_existing: true, values: drop({ ...split(name), ...(role && { job_title: role }), ...more }) }); }
   if (a.company?.name && a.person) ops.push({ op: 'link', a: { object: 'contact', id: '$person' }, b: { object: 'company', id: '$company' } });
   ops.push({ op: 'create', object: 'task', ref: 'call', values: drop({
     title: `Call ${a.person?.name ?? a.company.name}`, task_type: 'call', due_at: a.due, reasoning: a.reason, suggested_script: a.script, source_ref: a.source_ref,
-    contact_id: a.person && '$person', company_id: a.company?.name && '$company' }) });
+    contact_id: a.person && '$person', company_id: a.company?.name && '$company', priority: a.priority,
+    watch_words: a.watch_words, watch_notes: a.watch_notes, cues: lines(a.cues), questions: lines(a.questions), report_to: a.report_to }) });
   return ['submit', drop({ ops, source_ref: a.source_ref, asked_by: a.asked_by, reason: a.reason })];
 }
 export function importArgs(a: Json): [string, Json] {
@@ -97,9 +102,14 @@ export const TOOLS: Tool[] = [
   { name: 'crm_free_times', description: 'Free starting times on a booking page, open or not: inside its hours and clear of planned meetings.', inputSchema: schema({ id: str('The page\'s id or slug'), from: str('Date, such as 2026-12-28. Today if left out'), days: { type: 'integer', description: 'Up to 31, 14 if left out' } }, ['id']), run: (a) => ['free_times', a] },
   { name: 'crm_handoffs', description: 'What the owner\'s workflows ask you to take over. Ask when an answer says handoffs_waiting. When one is done, call this again with its id and a short reply.', inputSchema: schema({ id: str('The one you finished'), reply: str('What you did') }), run: (a) => ['handoffs', a] },
   // The names Quorumplane's contract uses.
-  { name: 'crm_plan_call', description: 'Queue a call for the owner, with the company and/or person it is with. Finds or adds them, links them, and makes the task.',
-    inputSchema: schema({ source_ref: str('qp:task:<id>, or qp:task:<id>#2 for a second call from one task'), company: { type: 'object', description: '{name, website, phone}' }, person: { type: 'object', description: '{name, role, phone, email}' },
-      reason: str('Why call'), script: str('Talking points'), asked_by: str('Who you are'), due: str('ISO time with offset') }, ['source_ref', 'reason']), run: planCall, shape: callIds },
+  { name: 'crm_plan_call', description: 'Give the owner a call to make, with the company and/or person it is with. Finds or adds them, links them, and makes the task. With "due" it is set for that time; without, it goes in the queue. Fill in every field you know (crm_schema lists them); what is already there is kept. You get the result through crm_reports.',
+    inputSchema: schema({ source_ref: str('qp:task:<id>, or qp:task:<id>#2 for a second call from one task'), company: { type: 'object', description: '{name, website, phone, and any other company field}' }, person: { type: 'object', description: '{name, role, phone, email, and any other contact field}' },
+      reason: str('Why call'), script: str('Talking points'), asked_by: str('Who you are'), due: str('ISO time with offset. Leave out to put the call in the queue'), priority: { type: 'string', enum: ['high', 'normal', 'low'] },
+      watch_words: { type: 'array', items: { type: 'string' }, description: 'Words or phrases to look for in what was said' }, watch_notes: str('What to note from the call'),
+      cues: { type: 'array', items: { type: 'string' }, description: 'Cue cards, each "words: what to show the owner"' }, questions: { type: 'array', items: { type: 'string' }, description: 'Questions to ask' },
+      report_to: { type: 'array', items: { type: 'string' }, description: 'Names of other bots to tell the result' } }, ['source_ref', 'reason']), run: planCall, shape: callIds },
+  { name: 'crm_reports', description: 'How things went that you asked for or follow: finished tasks with outcome, next step, what the call covered and the lines matching your words, and calls, emails, meetings and messages written down on records you follow. Ask when an answer says reports_waiting. Then act on each, and call this again with its ids.',
+    inputSchema: schema({ ids: { type: 'array', items: { type: 'string' }, description: 'report_ids you have dealt with' } }), run: (a) => ['reports', a] },
   { name: 'crm_add_note', description: 'Add a note to a person.', inputSchema: schema({ person_id: str(id), text: str('The note'), source_url: str('Where it came from'), asked_by: str('Who you are') }, ['person_id', 'text']),
     run: (a) => ['submit', drop({ asked_by: a.asked_by, reason: 'Note', ops: [drop({ op: 'log', text: a.text, source_url: a.source_url, on: [{ object: 'contact', id: a.person_id }] })] })] },
   { name: 'crm_find_person', description: 'Find people by name, email or phone.', inputSchema: schema({ q: str('Name, email or phone') }, ['q']), run: (a) => ['list', { object: 'contact', q: a.q, limit: 10 }] },

@@ -143,7 +143,7 @@ const QUICK: Record<Obj, string[]> = {
 export function CreatePanel({ object, start = {}, linkTo, onClose, onDone }: { object: Obj; start?: Json; linkTo?: { object: Obj; id: string }; onClose: () => void; onDone?: (id: string) => void }) {
   const { schema, save } = useApp(), [v, set] = useState<Json>(object === 'task' ? { task_type: 'todo', priority: 'normal', ...start } : object === 'deal' ? { pipeline_id: schema.pipelines[0]?.id, ...start } : start), [busy, setBusy] = useState(false), [all, setAll] = useState(false);
   const pipe = object === 'deal' ? schema.pipelines.find((p) => p.id === v.pipeline_id) ?? schema.pipelines[0] : undefined, word = pipe?.item ?? NAME[object];
-  const fields = schema.fields[object].flatMap((f) => dealField(f, pipe) ?? []).filter((f) => !f.read_only && (QUICK[object].includes(f.key) || (['minutes', 'place'].includes(f.key) && v.task_type === 'meeting') || (all && !['minutes', 'place'].includes(f.key) && (!f.standard || !['status', 'snoozed_until', 'outcome', 'next_step', 'next_date', 'source_ref'].includes(f.key)))));
+  const fields = schema.fields[object].flatMap((f) => dealField(f, pipe) ?? []).filter((f) => !f.read_only && (QUICK[object].includes(f.key) || (['minutes', 'place'].includes(f.key) && v.task_type === 'meeting') || (all && !['minutes', 'place'].includes(f.key) && (!f.standard || !['status', 'snoozed_until', 'outcome', 'next_step', 'next_date', 'source_ref', 'asked', 'transcript', 'findings', 'skipped_at'].includes(f.key)))));
   return (
     <Panel title={`New ${word.toLowerCase()}`} onClose={onClose}>
       <form onSubmit={async (e) => {

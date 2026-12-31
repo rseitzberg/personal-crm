@@ -167,3 +167,34 @@ test('the demo takes 2000 rows without freezing the page for long', () => {
   const demo = createEngine(OWNER), rows = Array.from({ length: 2000 }, (_, i) => [`F${i}`, `p${i}@x.example`, `Firm ${i % 50}`]);
   expect(demo.call('write', { ops: [{ op: 'import', columns: ['First name', 'Email', 'Company'], rows }] }).results[0]).toMatchObject({ contacts_created: 2000, companies_created: 50 });
 }, 120_000);
+
+async function calls(call: Call) {
+  const seen: any[] = [], write = (ops: object[], meta: object = {}) => call('write', { ops, meta }), read = (action: string, args: object = {}) => call('read', { action, args });
+  await call('manage', { action: 'add_bot', args: { name: 'Scout' } }); await call('manage', { action: 'add_bot', args: { name: 'Watcher' } });
+  const [p, c, t] = (await write([{ op: 'create', object: 'contact', ref: 'p', values: { first_name: 'Rae' } }, { op: 'create', object: 'company', ref: 'c', values: { name: 'Cedar Union' } },
+    { op: 'create', object: 'task', values: { title: 'Call Rae', task_type: 'call', contact_id: '$p', watch_words: ['budget', 'next year', 'C++', 'art'], cues: 'price: free', report_to: ['scout'] } }])).results.map((r: any) => r.id);
+  await write([{ op: 'link', a: { object: 'contact', id: p }, b: { object: 'company', id: c } }, { op: 'follow', object: 'company', id: c, bot: 'watcher' }]);
+  const record = async (object: string, id: string) => {
+    const r = await read('record', { object, id }), x = r.record;
+    seen.push([x.consent ?? null, (x.consent_log ?? []).map((e: any) => e.state), x.recording_consent ?? null, r.followers ?? null, r.matched?.sort((a: any, b: any) => (a.word < b.word ? -1 : 1)) ?? null, // the database keeps a list's words sorted
+       (r.told ?? []).map((w: any) => [w.bot, w.why, !!w.sent_at])]);
+  };
+  await write([{ op: 'consent', id: t, state: 'asked' }]); const yes = await write([{ op: 'consent', id: t, state: 'agreed' }]);
+  await record('task', t); await record('contact', p); await record('company', c);
+  await call('undo', { id: yes.review_id }); await record('task', t); await record('contact', p);
+  await write([{ op: 'update', object: 'task', id: t, values: { transcript: 'The Budgets are set. We start next year! We know C++, a start.\nBye' } }, { op: 'complete_task', id: t, outcome: 'reached' }]);
+  await record('task', t);
+  seen.push((await read('timeline', { object: 'task', id: t })).items.map((i: any) => [i.kind, (i.data.changes ?? []).map((x: any) => x.field)]).sort());
+  const other = (await write([{ op: 'create', object: 'company', values: { name: 'Cedar U' } }])).results[0].id;
+  await write([{ op: 'merge', object: 'company', keep: other, lose: c }]); await record('company', other);
+  await write([{ op: 'unfollow', object: 'company', id: other, bot: 'Watcher' }]); await record('company', other);
+  for (const bad of [{ op: 'consent', id: t, state: 'maybe' }, { op: 'follow', object: 'task', id: t, bot: 'Scout' }, { op: 'follow', object: 'contact', id: p, bot: 'Nobody' }, { op: 'unfollow', object: 'contact', id: p, bot: 'Scout' }, { op: 'update', object: 'task', id: t, values: { consent: 'agreed' } }])
+    seen.push(await write([bad]).then(() => 'let in', (e: Error) => e.message.replace(/^step \d+: /, '').split(':')[0]));
+  return JSON.parse(JSON.stringify(seen));
+}
+
+test('calls, consent, matched words and follows answer as the database does', async () => {
+  const crm = await freshCrm(), demo = createEngine(OWNER);
+  const real: Call = async (fn, a: any) => (fn === 'read' ? crm.read(a.action, a.args) : fn === 'write' ? crm.write(a.ops, a.meta) : fn === 'manage' ? crm.manage(a.action, a.args) : crm.undo(a.id));
+  expect(await calls(async (fn, a) => demo.call(fn, a))).toEqual(await calls(real));
+}, 60_000);
