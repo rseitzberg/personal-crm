@@ -13,7 +13,7 @@ const toast = (page: Page, t: string) => expect(page.locator('.toasts')).toConta
 const openContact = async (page: Page, name: string) => { await go(page, '/contacts'); await page.getByRole('link', { name, exact: true }).click(); await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible(); };
 
 test('no screen is wider than the window', async ({ page }) => {
-  for (const h of ['/', '/contacts', '/companies', '/deals', '/deals?as=table', '/tasks', '/review', '/check', '/segments', '/emails', '/emails/templates', '/meetings', '/meetings/pages', '/book/short-call', '/workflows', '/import', '/more', '/settings/fields', '/settings/pipelines', '/settings/bots', '/settings/general']) {
+  for (const h of ['/', '/contacts', '/companies', '/deals', '/deals?as=table', '/tasks', '/calls', '/review', '/check', '/segments', '/emails', '/emails/templates', '/meetings', '/meetings/pages', '/book/short-call', '/workflows', '/import', '/more', '/settings/fields', '/settings/pipelines', '/settings/bots', '/settings/general']) {
     await go(page, h); await expect(page.locator('main h1')).toBeVisible(); await page.waitForTimeout(150);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), h).toBeLessThanOrEqual(0);
   }
@@ -73,7 +73,7 @@ test('a bot\'s task shows why and what to say, and finishing it reaches the time
   const d = page.getByRole('dialog'); await expect(d).toContainText('settles contracts a week ahead'); await expect(d).toContainText('88-unit survey');
   await d.getByLabel('How did it go?').selectOption('voicemail'); await d.getByLabel('Notes').fill('Left a message'); await d.getByRole('button', { name: 'Finish task' }).click();
   await toast(page, 'Task done'); await openContact(page, 'Priya Lindqvist'); await expect(page.locator('.timeline')).toContainText('Left a message');
-  await go(page, '/tasks'); await page.getByLabel('Finish: Pick up the borrowed ladder from Ana').click(); await expect(page.locator('.tasks > li')).toHaveCount(2);
+  await go(page, '/tasks'); await page.getByLabel('Finish: Pick up the borrowed ladder from Ana').click(); await expect(page.locator('.tasks > li')).toHaveCount(4);
 });
 
 test('review: edit then approve, reject with a note, undo', async ({ page }) => {
@@ -231,4 +231,33 @@ test('details to check: home says so, "still right" takes one off the list, and 
   await page.getByRole('link', { name: 'Cedar & Finch Studio', exact: true }).click(); await expect(page.locator('.record .left')).toContainText('Details last confirmed');
   await page.getByRole('button', { name: 'Still right' }).click(); await toast(page, 'Marked as right'); await go(page, '/check'); await expect(rows).toHaveCount(2);
   await go(page, '/settings/general'); await page.getByLabel('Ask me to check details after this many days').fill('3650'); await page.getByLabel('Currency for new amounts').click(); await toast(page, 'Saved');
+});
+
+test('calls: the next one, consent, what came up, finish, and who hears about it', async ({ page }) => {
+  await go(page, '/calls'); await expect(page.locator('main')).toContainText('In the queue');
+  const queued = page.locator('main .tasks').nth(1).locator('li'); await expect(queued.first()).toContainText('Call Luis');
+  await page.getByRole('button', { name: 'Skip: Call Luis about the other quote' }).click(); await expect(queued.first()).toContainText('Call Luis');
+  await page.getByRole('link', { name: 'Call Priya about the maintenance contract' }).click();
+  await expect(page.getByRole('heading', { name: 'Call Priya about the maintenance contract', level: 1 })).toBeVisible();
+  const rec = page.getByRole('region', { name: 'Recording' });
+  await rec.getByRole('button', { name: 'They agreed' }).click(); await expect(rec).toContainText('They agreed to be recorded');
+  await rec.getByRole('button', { name: 'They took it back' }).click(); await expect(rec.getByRole('alert')).toContainText('Do not record');
+  await page.getByRole('checkbox', { name: 'When does the board vote?' }).check(); await expect(page.getByRole('checkbox', { name: 'When does the board vote?' })).toBeChecked();
+  const cues = page.getByRole('region', { name: 'Cue cards' }); await expect(cues).not.toContainText('came up');
+  await page.getByLabel('Transcript').fill('The budget is tight this year. Cost matters to us.'); await expect(cues).toContainText('came up');
+  await expect(page.getByRole('region', { name: 'Listen for' })).toContainText('The budget is tight this year.');
+  await page.getByRole('region', { name: 'Listen for' }).getByLabel('Another word or phrase').fill('tight'); await page.getByRole('region', { name: 'Listen for' }).getByRole('button', { name: 'Add' }).click();
+  await expect(page.getByRole('region', { name: 'Listen for' }).locator('li', { hasText: 'tight:' })).toBeVisible();
+  await page.getByLabel('How did it go?').selectOption('reached'); await page.getByLabel('Next step').fill('Send the survey dates');
+  await page.getByRole('button', { name: 'Finish call' }).click(); await toast(page, 'Call logged');
+  await go(page, '/tasks'); await page.getByRole('button', { name: 'Completed' }).click(); await page.getByRole('link', { name: 'Call Priya about the maintenance contract' }).click();
+  await page.getByRole('dialog').getByRole('link', { name: 'Open call screen' }).click();
+  await expect(page.getByLabel('Transcript')).toHaveValue(/budget is tight/);
+  const hears = page.getByRole('region', { name: 'Who hears about it' }); await expect(hears).toContainText('Scout'); await expect(hears).toContainText('Inbox helper'); await expect(hears).toContainText('waiting for it to be read');
+});
+
+test('bots following a record: add one and stop it', async ({ page }) => {
+  await openContact(page, 'Sofia Marek'); const box = page.getByRole('region', { name: 'Bots following' });
+  await box.getByRole('button', { name: 'Add' }).click(); await box.getByLabel('Bot to add').selectOption('Scout'); await expect(box).toContainText('Scout');
+  await box.getByRole('button', { name: 'Stop Scout following' }).click(); await expect(box).toContainText('None.');
 });

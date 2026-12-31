@@ -3,7 +3,7 @@
 Address: `<API_URL>/functions/v1/crm`. Every request needs `Authorization: Bearer <bot key>`. The owner makes and turns off keys in Settings, Bots. A key can be read-only. It reaches nothing but this address.
 
 - **MCP:** `POST /mcp`. `tools/list` describes every tool. Start with `crm_schema`.
-- **Plain JSON:** `POST /v1/<action>` with a JSON body, or `GET /v1/<action>?...`. Actions: `schema`, `submit`, `status`, `withdraw`, `search`, `list`, `record`, `timeline`, `events`, `dashboard`, `check`, `report`, `board`, `duplicates`, `import`, `segments`, `segments/preview`, `workflows`, `workflows/estimate`, `templates`, `emails`, `emails/preview`, `booking-pages`, `free-times`, `handoffs`, `feedback`.
+- **Plain JSON:** `POST /v1/<action>` with a JSON body, or `GET /v1/<action>?...`. Actions: `schema`, `submit`, `status`, `withdraw`, `search`, `list`, `record`, `timeline`, `events`, `dashboard`, `check`, `report`, `board`, `duplicates`, `import`, `segments`, `segments/preview`, `workflows`, `workflows/estimate`, `templates`, `emails`, `emails/preview`, `booking-pages`, `free-times`, `handoffs`, `reports`, `feedback`.
 
 ## What saves at once and what waits
 
@@ -132,9 +132,22 @@ A meeting is a task with `"task_type": "meeting"`: `due_at` is the start, `minut
 - Fix what changed with `update`. A new email, phone or address counts as confirmed.
 - `{"op": "confirm", "object": "contact", "id": id}` says the details are still right. Confirm only what you have checked, and say where in `reason`. `at` says when, if it was not just now.
 
+## Calls
+
+- `crm_plan_call` gives the owner a call: the company and person (with any field you know for them; what is already there is kept), `reason`, `script`, and `due` for a time or none for the queue. `priority` orders the queue.
+- A task can also say what the call should cover: `watch_words` (words or phrases to look for), `watch_notes` (what to note), `cues` (lines `words: what to show`), `questions` (one per line) and `report_to` (other bots to tell).
+- The owner records consent during the call with `{"op": "consent", "id": task, "state": "asked" | "agreed" | "refused" | "withdrawn"}`. It is kept with its times on the task (`consent_log`) and shows on the contact. Bots cannot send it.
+- After the call the task holds `outcome`, `next_step`, `next_date`, `transcript` (pasted in, up to 200,000 characters), `findings` (what the call covered) and `asked` (the questions that were asked). `record` of a task also answers with `matched`, the lines of the transcript that hold each watch word, and `told`, the bots that hear about it.
+
+## Following and reports
+
+- `{"op": "follow", "object": "contact" | "company" | "deal", "id": id}` follows a record; `unfollow` stops. A bot follows for itself. Following a company includes the people linked to it.
+- `reports` (MCP: `crm_reports`) lists what waits for you, oldest first, at most 50. `kind` is `task` for a finished task you queued (`why`: `assigned`), were named on (`named`) or follow (`following`), with the outcome, next step, findings, matched lines and consent. A later change to the outcome, findings or transcript sends it again. `kind` is `entry` for a call, email, meeting or message written down on a record you follow. You are not told what you did yourself, and a result that was undone is not sent.
+- When an answer has `reports_waiting`, ask for them, act on each, then call `reports` again with their `ids`.
+
 ## Listening
 
-There are no webhooks yet. Ask `events` with the `next` number from your last answer and you get everything since.
+There are no webhooks yet, so ask for `reports`. `events`, with the `next` number from your last answer, gives everything since.
 
 ## Reading a list
 

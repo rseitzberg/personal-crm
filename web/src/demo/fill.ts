@@ -16,6 +16,8 @@ export async function fill(crm: Doors) {
   // a bot stuck in a loop, to show what the guard does with it
   const stuck = crm.addBot('Inbox helper'), tom = people.find((p) => p.first_name === 'Tom')!.id;
   for (let i = 0; i < 3; i++) await crm.bot(stuck, [{ op: 'log', kind: 'email', text: 'Tom asked for the autumn price list.', on: [{ object: 'contact', id: tom }] }], { reason: 'New email from Tom' });
+  // a second bot that hears how calls with Priya go
+  await crm.write(named([{ op: 'follow', object: 'contact', id: 'PRIYA', bot: 'Inbox helper' }]));
   // a workflow that is on
   await crm.write(flows); await crm.write([{ op: 'create', object: 'contact', values: { first_name: 'Nadia', last_name: 'Ferro', email: 'nadia@mail.example', phone: '+1 312 555 0187', lifecycle_stage: 'lead', source: 'Website' } }]);
 }

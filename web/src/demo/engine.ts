@@ -5,6 +5,8 @@ import type { Json, Obj, Op } from '../api';
 import importSql from '../../../supabase/migrations/20261226220150_import_and_segments.sql?raw';
 import tablesSql from '../../../supabase/migrations/20261226220000_tables.sql?raw';
 import touchSql from '../../../supabase/migrations/20261226220700_keeping_in_touch.sql?raw';
+import callsSql from '../../../supabase/migrations/20261231010000_calls.sql?raw';
+import { matched } from '../words';
 
 type Row = Json & { id: string };
 type Touched = { tbl: string; id: string; before: Row | null; after: Row | null };
@@ -28,11 +30,11 @@ const HEADS = Object.fromEntries(['person', 'firm'].map((n) => [n, JSON.parse(im
 /** The other side of a relation: a mother's other side is a child. */
 const BACKS = JSON.parse(touchSql.match(/backs jsonb := '({[^']*})'/)![1]) as Record<string, string>;
 /** The built-in fields, read from the migration so that there is one list. */
-const builtIn = () => [...`${tablesSql}\n${touchSql}`.matchAll(/^\s*\('(contact|company|deal|task)','(\w+)','((?:[^']|'')*)','(\w+)',(\d+),'(\[.*?\])',(true|false),(true|false)\)/gm)]
+const builtIn = () => [...`${tablesSql}\n${touchSql}\n${callsSql}`.matchAll(/^\s*\('(contact|company|deal|task)','(\w+)','((?:[^']|'')*)','(\w+)',(\d+),'(\[.*?\])',(true|false),(true|false)\)/gm)]
   .map(([, object, key, label, type, position, options, , ro]) => ({ id: uuid(), object, key, label: label.replaceAll("''", "'"), type, position: +position, options: JSON.parse(options), standard: true, read_only: ro === 'true', archived_at: null }));
 
 export function createEngine(ownerId: string) {
-  const db: Record<string, Map<string, Row>> = Object.fromEntries(['contacts', 'companies', 'deals', 'tasks', 'links', 'fields', 'pipelines', 'stages', 'activities', 'activity_links', 'views', 'bots', 'segments', 'segment_members', 'workflows', 'templates', 'emails', 'email_people', 'booking_pages', 'relations', 'dates'].map((t) => [t, new Map()]));
+  const db: Record<string, Map<string, Row>> = Object.fromEntries(['contacts', 'companies', 'deals', 'tasks', 'links', 'fields', 'pipelines', 'stages', 'activities', 'activity_links', 'views', 'bots', 'segments', 'segment_members', 'workflows', 'templates', 'emails', 'email_people', 'booking_pages', 'relations', 'dates', 'follows'].map((t) => [t, new Map()]));
   const settings: Json = { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago', currency: 'USD', bulk_limit: 10, check_days: 365, approval: { details: 'auto', notes: 'auto', tasks: 'auto', links: 'auto', structure: 'auto' }, names: {} };
   const changes: Json[] = [];
   let log: Touched[] | null = null, who = { kind: 'owner', name: 'You' }, seq = 0, quiet = false, importing = '', deciding = '', undoing = false;
@@ -104,7 +106,7 @@ export function createEngine(ownerId: string) {
     if (!!a.archived_at !== !!b.archived_at) { if (!a.merged_into && !b.merged_into) activity(a.archived_at ? 'archived' : 'restored', t, null, { object: o }, on); return; }
     if (o === 'deal' && a.stage_id !== b.stage_id) activity('stage_changed', t, null, { from: db.stages.get(b.stage_id)?.name, to: db.stages.get(a.stage_id)?.name }, on);
     if (o === 'task' && a.status === 'completed' && b.status !== 'completed') activity('task_completed', t, null, { outcome: a.outcome, next_step: a.next_step, task_type: a.task_type }, on);
-    const x = flat(b), y = flat(a), ch = fieldsOf(o).filter((f) => !['stage_id', 'status', 'snoozed_until'].includes(f.key) && !same(x[f.key], y[f.key])).map((f) => ({ field: f.key, label: f.label, from: x[f.key] ?? null, to: y[f.key] ?? null }));
+    const x = flat(b), y = flat(a), ch = fieldsOf(o).filter((f) => !['stage_id', 'status', 'snoozed_until', 'transcript', 'findings', 'asked', 'skipped_at'].includes(f.key) && !same(x[f.key], y[f.key])).map((f) => ({ field: f.key, label: f.label, from: x[f.key] ?? null, to: y[f.key] ?? null }));
     if (ch.length) activity('updated', t, null, { changes: ch }, on);
   }
 
@@ -154,7 +156,7 @@ export function createEngine(ownerId: string) {
     }
     if (o === 'company' && !('domain' in std) && std.website && !cur?.domain) std.domain = domainOf(std.website);
     const blank = Object.fromEntries(all('fields').filter((f) => f.object === o && f.standard).map((f) => [f.key, LISTS[f.key] ?? null]));
-    const row: Row = cur ? { ...cur, ...std, custom: { ...cur.custom, ...custom } } : { id: uuid(), ...blank, ...((o === 'contact' || o === 'company') && { confirmed_at: null }), ...(o === 'task' && { task_type: 'todo', priority: 'normal', status: 'pending', assigned_to: ownerId, ...(who.kind !== 'owner' && { source_agent: who.name }) }), ...(o === 'deal' && { currency: settings.currency }),
+    const row: Row = cur ? { ...cur, ...std, custom: { ...cur.custom, ...custom } } : { id: uuid(), ...blank, ...((o === 'contact' || o === 'company') && { confirmed_at: null }), ...(o === 'task' && { consent_log: [], task_type: 'todo', priority: 'normal', status: 'pending', assigned_to: ownerId, ...(who.kind !== 'owner' && { source_agent: who.name }) }), ...(o === 'deal' && { currency: settings.currency }),
       ...Object.fromEntries(Object.entries(std).filter(([, v]) => v != null)), custom, created_by: who.name, created_at: now(), updated_at: now(), archived_at: null, merged_into: null };
     for (const [k, v] of Object.entries(row.custom)) if (v == null) delete row.custom[k];
     if (o === 'contact' && row.keep_in_touch_days != null && !(row.keep_in_touch_days >= 1 && row.keep_in_touch_days <= 3650)) fail('bad_value: keep in touch every 1 to 3650 days');
@@ -217,7 +219,42 @@ export function createEngine(ownerId: string) {
       put('relations', other === keep || pairOf(keep, other) ? { ...x, archived_at: now() } : { ...x, contact_id: x.contact_id === lose ? keep : x.contact_id, other_id: x.other_id === lose ? keep : x.other_id });
     }
     if (o === 'contact') for (const x of live('dates').filter((z) => z.contact_id === lose)) put('dates', dateOf(keep, x.what) ? { ...x, archived_at: now() } : { ...x, contact_id: keep });
+    const theirs = (bot: string, id: string) => live('follows').find((f) => f.bot_id === bot && f.object === o && f.record_id === id);
+    for (const x of live('follows').filter((f) => f.object === o && f.record_id === lose)) put('follows', theirs(x.bot_id, keep) ? { ...x, archived_at: now() } : { ...x, record_id: keep });
     quiet = was; activity('merged', title(o, keep), null, { object: o, from: name, from_id: lose }, [{ object: o, id: keep }]);
+  }
+
+  // ------------------------------------------------------------ calls: 20261231010000_calls.sql
+  function consentOp(op: Op, ref: (x: any) => any): Json {
+    if (who.kind !== 'owner') fail('not_allowed: only the owner records consent');
+    if (!['asked', 'agreed', 'refused', 'withdrawn'].includes(op.state)) fail('bad_value: state is asked, agreed, refused or withdrawn');
+    const id = liveId('task', ref(op.id)), t = db.tasks.get(id)!;
+    if (t.archived_at) fail('not_found: that task is archived');
+    put('tasks', { ...t, consent: op.state, consent_log: [...t.consent_log, { state: op.state, at: now(), by: who.name }] });
+    const c = db.contacts.get(t.contact_id);
+    if (op.state !== 'asked' && c && !c.archived_at) put('contacts', { ...c, recording_consent: ({ agreed: 'yes', refused: 'no', withdrawn: 'withdrawn' } as Json)[op.state] });
+    return { object: 'task', id };
+  }
+  function followOp(op: Op, ref: (x: any) => any): Json {
+    const o = op.object as string; let name: string | undefined = op.bot?.trim() || undefined;
+    if (!(ENDS as readonly string[]).includes(o)) fail('bad_value: a bot follows a contact, a company or a deal');
+    if (who.kind === 'bot') { if (name && name.toLowerCase() !== who.name.toLowerCase()) fail('not_allowed: a bot can only follow for itself'); name = who.name; }
+    if (!name) fail('bad_value: say which bot, with "bot"');
+    const bot = all('bots').find((b) => b.name.toLowerCase() === name!.toLowerCase() && !b.revoked_at) ?? fail(`not_found: there is no bot "${name}"`);
+    const id = liveId(o, ref(op.id)), old = live('follows').find((f) => f.bot_id === bot.id && f.object === o && f.record_id === id);
+    if (op.op === 'unfollow') { if (!old) fail('not_found: that bot is not following it'); put('follows', { ...old!, archived_at: now() }); return { follow: old!.id }; }
+    return { follow: (old ?? put('follows', { id: uuid(), bot_id: bot.id, object: o, record_id: id, created_by: who.name, created_at: now(), archived_at: null })).id };
+  }
+  const followersOf = (o: string, id: string) => live('follows').filter((f) => f.object === o && f.record_id === id).map((f) => db.bots.get(f.bot_id)!).filter((b) => !b.revoked_at).map((b) => b.name as string).sort();
+  /** Who hears how a task went, as crm.task_bots does. The demo's bots never collect. */
+  function whoHears(t: Json): Json[] {
+    const companies = [t.company_id, ...all('links').filter((l) => l.contact_id === t.contact_id && t.contact_id && l.company_id).map((l) => l.company_id)];
+    const named = (t.report_to ?? []).map((x: string) => x.toLowerCase());
+    const follows = (b: Row) => live('follows').some((f) => f.bot_id === b.id && ((f.object === 'contact' && f.record_id === t.contact_id) || (f.object === 'company' && companies.includes(f.record_id)) || (f.object === 'deal' && f.record_id === t.deal_id)));
+    return all('bots').filter((b) => !b.revoked_at).flatMap((b): Json[] => {
+      const why = b.name === t.source_agent ? 'assigned' : named.includes(b.name.toLowerCase()) ? 'named' : follows(b) ? 'following' : '';
+      return why ? [{ bot: b.name, why, ...(t.status === 'completed' && { sent_at: t.completed_at }) }] : [];
+    }).sort((a, b) => (a.bot < b.bot ? -1 : 1));
   }
 
   // ------------------------------------------------------------ how people are related: 20261226220700_keeping_in_touch.sql
@@ -285,6 +322,8 @@ export function createEngine(ownerId: string) {
         return { object: o, id: op.keep };
       }
       case 'confirm': return confirmOp(op, ref);
+      case 'consent': return consentOp(op, ref);
+      case 'follow': case 'unfollow': return followOp(op, ref);
       case 'link': setLink({ object: op.a.object, id: liveId(op.a.object, ref(op.a.id)) }, { object: op.b.object, id: liveId(op.b.object, ref(op.b.id)) }, op.primary ?? null); return {};
       case 'relate': case 'unrelate': return relation(op, ref);
       case 'set_date': case 'remove_date': return dateOp(op, ref);
@@ -679,7 +718,7 @@ export function createEngine(ownerId: string) {
       return copy({ import_id: importing, segment_id: sid || undefined, ...s });
     } finally { importing = ''; }
   }
-  const classOf = (op: Op) => (op.op === 'import' || op.op === 'confirm' ? 'details' : /^(set|remove)_date$/.test(op.op) ? 'details' : ['create', 'update', 'upsert'].includes(op.op) ? (op.object === 'task' ? 'tasks' : 'details') : op.op === 'log' ? 'notes' : op.op === 'complete_task' ? 'tasks' : /^(un)?(link|relate)$/.test(op.op) ? 'links' : op.op === 'merge' ? 'merge' : op.op === 'start_workflow' ? 'automation' : op.op === 'approve_email' ? 'send' : op.op === 'open_booking_page' ? 'public' : op.op === 'mark_sent' ? 'notes' : /^archive|^retract/.test(op.op) ? 'delete' : op.op === 'restore' ? 'details' : 'structure');
+  const classOf = (op: Op) => (op.op === 'import' || op.op === 'confirm' || op.op === 'consent' ? 'details' : /^(un)?follow$/.test(op.op) ? 'links' : /^(set|remove)_date$/.test(op.op) ? 'details' : ['create', 'update', 'upsert'].includes(op.op) ? (op.object === 'task' ? 'tasks' : 'details') : op.op === 'log' ? 'notes' : op.op === 'complete_task' ? 'tasks' : /^(un)?(link|relate)$/.test(op.op) ? 'links' : op.op === 'merge' ? 'merge' : op.op === 'start_workflow' ? 'automation' : op.op === 'approve_email' ? 'send' : op.op === 'open_booking_page' ? 'public' : op.op === 'mark_sent' ? 'notes' : /^archive|^retract/.test(op.op) ? 'delete' : op.op === 'restore' ? 'details' : 'structure');
   const takeBack = (rows: Touched[]) => { for (const r of [...rows].reverse()) if (r.before) db[r.tbl].set(r.id, r.before); else db[r.tbl].delete(r.id); };
   /** Runs all steps or none, and says which rows they touched. */
   function run(ops: Op[], keep = true): { results: Json[]; rows: Touched[] } {
@@ -839,7 +878,7 @@ export function createEngine(ownerId: string) {
     record: (p) => {
       const o = p.object, id = liveId(o, p.id), r = db[TBL[o]].get(id)!;
       const links = o === 'task' ? [] : ENDS.filter((e) => e !== o).flatMap((e) => neighbours(o, id, e).map((x: Row) => ({ object: e, id: x.id, title: title(e, x.id), primary: all('links').some((l) => l.is_primary && l[`${o}_id`] === id && l[`${e}_id`] === x.id), info: { ...x, stage: db.stages.get(x.stage_id)?.name } })));
-      return { object: o, record: out(o, r), moved: id !== p.id, links, ...(o === 'contact' && { relations: relationsOf(id), dates: live('dates').filter((d) => d.contact_id === id).sort((a, b) => (a.on_date < b.on_date ? -1 : 1)).map((d) => ({ what: d.what, on: d.on_date, yearly: d.yearly })) }), segments: live('segments').filter((s) => s.object === o && passes(o, r, { segment: s.id })).map(({ id: sid, name, kind }) => ({ id: sid, name, kind })), open_tasks: o === 'task' ? null : list({ object: 'task', filter: { and: [{ field: `${o}_id`, value: id }, { field: 'status', op: 'neq', value: 'completed' }] } }).rows };
+      return { object: o, record: out(o, r), moved: id !== p.id, links, ...(o === 'task' ? { told: whoHears(r), matched: matched(r.transcript, r.watch_words) } : { followers: followersOf(o, id) }), ...(o === 'contact' && { relations: relationsOf(id), dates: live('dates').filter((d) => d.contact_id === id).sort((a, b) => (a.on_date < b.on_date ? -1 : 1)).map((d) => ({ what: d.what, on: d.on_date, yearly: d.yearly })) }), segments: live('segments').filter((s) => s.object === o && passes(o, r, { segment: s.id })).map(({ id: sid, name, kind }) => ({ id: sid, name, kind })), open_tasks: o === 'task' ? null : list({ object: 'task', filter: { and: [{ field: `${o}_id`, value: id }, { field: 'status', op: 'neq', value: 'completed' }] } }).rows };
     },
     search: (p) => (p.q?.trim() ? Object.keys(TBL).flatMap((o) => list({ object: o, q: p.q, limit: 6 }).rows.map((x) => ({ object: o, id: x.id, title: x.title_, detail: o === 'contact' ? x.email ?? x.phone : o === 'company' ? x.domain : o === 'deal' ? x.links_.stage : x.status }))) : []),
     board: (p) => {
@@ -900,6 +939,7 @@ export function createEngine(ownerId: string) {
   };
 
   for (const f of builtIn()) db.fields.set(f.id, f);
+  [...db.fields.values()].find((f) => f.key === 'recording_consent')!.options.push({ value: 'withdrawn', label: 'Withdrawn' });
   run([{ op: 'create_pipeline', name: 'Sales', stages: ['New', 'Contacted', 'Meeting booked', 'Proposal sent', 'Won', 'Lost'] }]);
 
   return {

@@ -71,13 +71,18 @@ export const records: Op[] = [
   { op: 'log', kind: 'meeting', title: 'Kitchen walk-through', text: 'Two compressors are near the end of their life. Luis is comparing one other quote.', at: day(-6, 11), on: [{ object: 'contact', id: '$luis' }, { object: 'deal', id: '$d2' }] },
   { op: 'create', object: 'task', values: { title: 'Send Maya the two boiler options', task_type: 'email', due_at: day(0, 16), priority: 'high', contact_id: '$maya', company_id: '$harbor', deal_id: '$d1' } },
   { op: 'create', object: 'task', values: { title: 'Pick up the borrowed ladder from Ana', due_at: day(-1, 18), contact_id: '$ana' } },
+  // two calls with no time: the queue
+  { op: 'create', object: 'task', values: { title: 'Call Luis about the other quote', task_type: 'call', contact_id: '$luis', company_id: '$lakeside', watch_words: ['price', 'other quote'], cues: 'price, expensive: Offer to split the work into two visits.', questions: 'When do you decide?' } },
+  { op: 'create', object: 'task', values: { title: 'Call Maya to confirm Thursday', task_type: 'call', priority: 'low', contact_id: '$maya', company_id: '$harbor' } },
 ];
 
 // Sent with a bot's key: the first is saved right away, the other two wait for the owner.
 export const fromBot: { ops: Op[]; meta: Op }[] = [
   { meta: { asked_by: 'Research helper', reason: 'Priya opened the maintenance contract request and the district board meets next week.', source_ref: 'demo:call:1' }, ops: [
     { op: 'create', object: 'task', values: { title: 'Call Priya about the maintenance contract', task_type: 'call', due_at: day(0, 11), priority: 'high', contact_id: 'PRIYA',
-      reasoning: 'The district board meets next Tuesday and usually settles contracts a week ahead.', suggested_script: 'Ask who signs off on the contract.\nOffer the 88-unit survey at no charge.\nAgree on a date for the walk-through.' } } ] },
+      reasoning: 'The district board meets next Tuesday and usually settles contracts a week ahead.', suggested_script: 'Ask who signs off on the contract.\nOffer the 88-unit survey at no charge.\nAgree on a date for the walk-through.',
+      watch_words: ['budget', 'board meeting', 'another vendor'], watch_notes: 'Who decides, and by when.', questions: 'Who signs off on the contract?\nWhen does the board vote?\nIs anyone else quoting?',
+      cues: 'price, cost, expensive: The 88-unit survey is free, and the price is fixed for a year.\nanother vendor, other quote: Ask what they liked about it before comparing.' } } ] },
   { meta: { reason: 'Same phone number and last name. They may be a household, so please look before merging.' }, ops: [{ op: 'merge', object: 'contact', keep: 'ANA', lose: 'BEN' }] },
   { meta: { reason: 'Twelve school districts from the public state directory.', asked_by: 'Research helper' }, ops: ['Alder', 'Birch', 'Cypress', 'Dogwood', 'Elm', 'Fir', 'Ginkgo', 'Hazel', 'Ironwood', 'Juniper', 'Katsura', 'Larch'].map((n, i) => ({
     op: 'upsert', object: 'company', values: { name: `${n} Grove School District`, domain: `${n.toLowerCase()}grove.example`, phone: `+1 847 555 01${60 + i}`, industry: 'Education' } })) },
