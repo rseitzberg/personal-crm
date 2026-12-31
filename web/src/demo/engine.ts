@@ -33,9 +33,9 @@ const builtIn = () => [...`${tablesSql}\n${touchSql}`.matchAll(/^\s*\('(contact|
 
 export function createEngine(ownerId: string) {
   const db: Record<string, Map<string, Row>> = Object.fromEntries(['contacts', 'companies', 'deals', 'tasks', 'links', 'fields', 'pipelines', 'stages', 'activities', 'activity_links', 'views', 'bots', 'segments', 'segment_members', 'workflows', 'templates', 'emails', 'email_people', 'booking_pages', 'relations', 'dates'].map((t) => [t, new Map()]));
-  const settings: Json = { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago', currency: 'USD', bulk_limit: 10, approval: { details: 'auto', notes: 'auto', tasks: 'auto', links: 'auto', structure: 'auto' }, names: {} };
+  const settings: Json = { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago', currency: 'USD', bulk_limit: 10, check_days: 365, approval: { details: 'auto', notes: 'auto', tasks: 'auto', links: 'auto', structure: 'auto' }, names: {} };
   const changes: Json[] = [];
-  let log: Touched[] | null = null, who = { kind: 'owner', name: 'You' }, seq = 0, quiet = false, importing = '', deciding = '';
+  let log: Touched[] | null = null, who = { kind: 'owner', name: 'You' }, seq = 0, quiet = false, importing = '', deciding = '', undoing = false;
   const all = (t: string) => [...db[t].values()], live = (t: string) => all(t).filter((r) => !r.archived_at);
   const now = () => new Date().toISOString();
 
@@ -43,11 +43,35 @@ export function createEngine(ownerId: string) {
   const put = (tbl: string, row: Row) => {
     const before = db[tbl].get(row.id) ?? null;
     if (before && same(before, row)) return row;
-    const after = { ...row, ...(before && 'updated_at' in before && { updated_at: now() }) };
+    const after: Row = { ...row, ...(before && 'updated_at' in before && { updated_at: now() }) };
+    if (before) confirmedByEdit(tbl, before, after);
     db[tbl].set(row.id, after); log?.push({ tbl, id: row.id, before: copy(before), after: copy(after) });
     if (!quiet) tell(tbl, before, after);
     return after;
   };
+  // ------------------------------------------------------------ details that go out of date: 20261231000000_check_details.sql
+  const REACH: Record<string, string[]> = { contacts: ['email', 'phone', 'more_emails', 'more_phones', 'address'], companies: ['phone', 'domain', 'website', 'address'] };
+  const reachable = (tbl: string, r: Json): boolean => (tbl === 'contacts' ? !!(r.email || r.phone || r.more_emails?.length || r.more_phones?.length) : !!(r.phone || r.domain || r.website));
+  function confirmedByEdit(tbl: string, b: Json, a: Json) {
+    if (undoing || !REACH[tbl] || !same(a.confirmed_at, b.confirmed_at) || !REACH[tbl].some((k) => !same(a[k], b[k]))) return;
+    if (reachable(tbl, a)) a.confirmed_at = now(); else if (reachable(tbl, b)) a.confirmed_at = null;
+  }
+  function toCheck(): Json[] {
+    const before = new Date(Date.now() - settings.check_days * 864e5).toISOString();
+    return (['contact', 'company'] as const).flatMap((o) => live(TBL[o]).filter((r) => (!r.confirmed_at && !reachable(TBL[o], r)) || (r.confirmed_at ?? r.created_at) < before)
+      .map((r) => ({ object: o, id: r.id, title: title(o, r.id)!, why: !r.confirmed_at && !reachable(TBL[o], r) ? 'unreachable' : 'old', confirmed_at: r.confirmed_at ?? null, since: r.confirmed_at ?? r.created_at, email: r.email ?? null, phone: r.phone ?? null, website: r.website ?? null })))
+      .sort((a, b) => +(a.why !== 'unreachable') - +(b.why !== 'unreachable') || a.since.localeCompare(b.since) || a.title.toLowerCase().localeCompare(b.title.toLowerCase()) || a.id.localeCompare(b.id));
+  }
+  function confirmOp(op: Op, ref: (x: any) => any): Json {
+    const o = op.object as string; if (o !== 'contact' && o !== 'company') fail('bad_value: only a contact or a company can be confirmed');
+    const id = liveId(o, ref(op.id)), r = db[TBL[o]].get(id)!, seen = op.at ? new Date(op.at) : new Date();
+    if (Number.isNaN(+seen)) fail('bad_value: "at" is not a time'); if (+seen > Date.now() + 3e5) fail('bad_value: "at" cannot be in the future');
+    if (r.archived_at) fail(`not_found: that ${o} is archived`);
+    const at = new Date(Math.min(+seen, Date.now())).toISOString();
+    put(TBL[o], { ...r, confirmed_at: r.confirmed_at > at ? r.confirmed_at : at });
+    return { object: o, id };
+  }
+
   const drop = (tbl: string, id: string) => {
     const before = db[tbl].get(id); if (!before) return;
     db[tbl].delete(id); log?.push({ tbl, id, before: copy(before), after: null });
@@ -127,7 +151,7 @@ export function createEngine(ownerId: string) {
     }
     if (o === 'company' && !('domain' in std) && std.website && !cur?.domain) std.domain = domainOf(std.website);
     const blank = Object.fromEntries(all('fields').filter((f) => f.object === o && f.standard).map((f) => [f.key, LISTS[f.key] ?? null]));
-    const row: Row = cur ? { ...cur, ...std, custom: { ...cur.custom, ...custom } } : { id: uuid(), ...blank, ...(o === 'task' && { task_type: 'todo', priority: 'normal', status: 'pending', assigned_to: ownerId, ...(who.kind !== 'owner' && { source_agent: who.name }) }), ...(o === 'deal' && { currency: settings.currency }),
+    const row: Row = cur ? { ...cur, ...std, custom: { ...cur.custom, ...custom } } : { id: uuid(), ...blank, ...((o === 'contact' || o === 'company') && { confirmed_at: null }), ...(o === 'task' && { task_type: 'todo', priority: 'normal', status: 'pending', assigned_to: ownerId, ...(who.kind !== 'owner' && { source_agent: who.name }) }), ...(o === 'deal' && { currency: settings.currency }),
       ...Object.fromEntries(Object.entries(std).filter(([, v]) => v != null)), custom, created_by: who.name, created_at: now(), updated_at: now(), archived_at: null, merged_into: null };
     for (const [k, v] of Object.entries(row.custom)) if (v == null) delete row.custom[k];
     if (o === 'contact' && row.keep_in_touch_days != null && !(row.keep_in_touch_days >= 1 && row.keep_in_touch_days <= 3650)) fail('bad_value: keep in touch every 1 to 3650 days');
@@ -251,7 +275,13 @@ export function createEngine(ownerId: string) {
       case 'upsert': { const id = findMatch(o, op.values), dup = id ? [] : matches(o, op.values); return made(save(o, id, op.values, ref, op.keep_existing), !id, dup); }
       case 'archive': { const id = liveId(o, ref(op.id)); put(TBL[o], { ...get(TBL[o], id), archived_at: now() }); return { object: o, id }; }
       case 'restore': { const id = liveId(o, op.id); put(TBL[o], { ...get(TBL[o], id), archived_at: null }); return { object: o, id }; }
-      case 'merge': merge(o, liveId(o, op.keep), liveId(o, op.lose)); return { object: o, id: op.keep };
+      case 'merge': {
+        const keep = liveId(o, op.keep), was = db[TBL[o]]?.get(keep)?.confirmed_at; merge(o, keep, liveId(o, op.lose));
+        // filling gaps from a duplicate is not the same as checking them
+        if (!same(db[TBL[o]].get(keep)!.confirmed_at, was)) put(TBL[o], { ...db[TBL[o]].get(keep)!, confirmed_at: was });
+        return { object: o, id: op.keep };
+      }
+      case 'confirm': return confirmOp(op, ref);
       case 'link': setLink({ object: op.a.object, id: liveId(op.a.object, ref(op.a.id)) }, { object: op.b.object, id: liveId(op.b.object, ref(op.b.id)) }, op.primary ?? null); return {};
       case 'relate': case 'unrelate': return relation(op, ref);
       case 'set_date': case 'remove_date': return dateOp(op, ref);
@@ -646,7 +676,7 @@ export function createEngine(ownerId: string) {
       return copy({ import_id: importing, segment_id: sid || undefined, ...s });
     } finally { importing = ''; }
   }
-  const classOf = (op: Op) => (op.op === 'import' ? 'details' : /^(set|remove)_date$/.test(op.op) ? 'details' : ['create', 'update', 'upsert'].includes(op.op) ? (op.object === 'task' ? 'tasks' : 'details') : op.op === 'log' ? 'notes' : op.op === 'complete_task' ? 'tasks' : /^(un)?(link|relate)$/.test(op.op) ? 'links' : op.op === 'merge' ? 'merge' : op.op === 'start_workflow' ? 'automation' : op.op === 'approve_email' ? 'send' : op.op === 'open_booking_page' ? 'public' : op.op === 'mark_sent' ? 'notes' : /^archive|^retract/.test(op.op) ? 'delete' : op.op === 'restore' ? 'details' : 'structure');
+  const classOf = (op: Op) => (op.op === 'import' || op.op === 'confirm' ? 'details' : /^(set|remove)_date$/.test(op.op) ? 'details' : ['create', 'update', 'upsert'].includes(op.op) ? (op.object === 'task' ? 'tasks' : 'details') : op.op === 'log' ? 'notes' : op.op === 'complete_task' ? 'tasks' : /^(un)?(link|relate)$/.test(op.op) ? 'links' : op.op === 'merge' ? 'merge' : op.op === 'start_workflow' ? 'automation' : op.op === 'approve_email' ? 'send' : op.op === 'open_booking_page' ? 'public' : op.op === 'mark_sent' ? 'notes' : /^archive|^retract/.test(op.op) ? 'delete' : op.op === 'restore' ? 'details' : 'structure');
   const takeBack = (rows: Touched[]) => { for (const r of [...rows].reverse()) if (r.before) db[r.tbl].set(r.id, r.before); else db[r.tbl].delete(r.id); };
   /** Runs all steps or none, and says which rows they touched. */
   function run(ops: Op[], keep = true): { results: Json[]; rows: Touched[] } {
@@ -692,6 +722,7 @@ export function createEngine(ownerId: string) {
     const VOLATILE = new Set(['updated_at', 'stage_since', 'closed_at', 'completed_at']), rows: Touched[] = (log = []), soft = c.ops[0]?.op === 'import'; let ok = false, left = 0;
     const nameOf = (r: Json) => r.name ?? r.title ?? r.label ?? ([r.first_name, r.last_name].filter(Boolean).join(' ') || 'a record');
     if (soft) importing = id;
+    undoing = true;
     try {
       const later = new Set(changes.filter((h) => h.seq > c.seq && h.status === 'applied').flatMap((h) => (h.touched ?? []).filter((x: Touched) => x.before).map((x: Touched) => x.id)));
       for (const r of [...(c.touched as Touched[])].reverse()) {
@@ -709,6 +740,7 @@ export function createEngine(ownerId: string) {
         const next: Json = copy(cur); let moved = false; const back = (to: Json, a: Json, b: Json) => { for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
           if (k === 'custom') { back(to.custom, a.custom, b.custom); continue; }
           if (same(a[k], b[k])) continue;
+          if (k === 'confirmed_at') { if (same(to[k], a[k])) to[k] = b[k] ?? null; continue; } // a later confirmation stands
           if (!VOLATILE.has(k) && !same(to[k], a[k]) && soft) { moved = true; continue; }
           if (!VOLATILE.has(k) && !same(to[k], a[k])) fail(`changed_since: "${k}" of "${nameOf(cur)}" was changed again after this`);
           if (b[k] === undefined) delete to[k]; else to[k] = b[k];
@@ -716,7 +748,7 @@ export function createEngine(ownerId: string) {
         back(next, r.after!, r.before); put(r.tbl, next as Row); if (moved) left++;
       }
       ok = true;
-    } finally { log = null; quiet = false; importing = ''; if (!ok) takeBack(rows); }
+    } finally { log = null; quiet = false; importing = ''; undoing = false; if (!ok) takeBack(rows); }
     c.status = 'undone';
     const u = { id: uuid(), seq: ++seq, by: 'You', by_kind: 'owner', reason: 'Undo', status: 'applied', waits_for: [], note: left ? `${left} edited since the import and left as they are` : null, undoes: id, created_at: now(), ops: [], touched: rows, results: [] };
     changes.push(u); return summary(u);
@@ -821,12 +853,13 @@ export function createEngine(ownerId: string) {
       const groups = new Map<string, Json>(), others = new Map<string, Json>(), inOrder = (m: Map<string, Json>) => [...m].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, g]) => g);
       for (const d of openDeals.filter((x) => !sold(x))) { const s = db.stages.get(d.stage_id)!, p = db.pipelines.get(d.pipeline_id)!, k = `${pad(p.position)}|${pad(s.position)}`, g = others.get(k) ?? { pipeline: p.name, stage: s.name, deals: 0 }; g.deals++; others.set(k, g); }
       for (const d of openDeals.filter(sold)) { const s = db.stages.get(d.stage_id)!, p = db.pipelines.get(d.pipeline_id)!, k = `${p.position}|${pad(s.position)}|${d.currency}`, g = groups.get(k) ?? { pipeline: p.name, stage: s.name, currency: d.currency, deals: 0, value: 0 }; g.deals++; g.value += d.amount ?? 0; groups.set(k, g); }
-      return { date: today(), touch: touch(), tasks: list({ object: 'task', limit: 20, filter: { and: [{ field: 'due_at', op: 'lte', value: today() }, { or: [{ field: 'status', value: 'pending' }, { and: [{ field: 'status', value: 'snoozed' }, { field: 'snoozed_until', op: 'past' }] }] }] } }),
+      return { date: today(), check_total: toCheck().length, touch: touch(), tasks: list({ object: 'task', limit: 20, filter: { and: [{ field: 'due_at', op: 'lte', value: today() }, { or: [{ field: 'status', value: 'pending' }, { and: [{ field: 'status', value: 'snoozed' }, { field: 'snoozed_until', op: 'past' }] }] }] } }),
         overdue: live('tasks').filter((t) => t.status === 'pending' && t.due_at && localDay(new Date(t.due_at)) < today()).length, pipeline: inOrder(groups), other_pipelines: inOrder(others),
         attention: openDeals.filter((d) => d.close_date && d.close_date < today()).map((d) => ({ id: d.id, title: d.name, close_date: d.close_date, why: 'past_close_date' })), recent: timeline({ limit: 15 }).items,
         reports: { conversion: { won: won.length, lost: closed.length - won.length, rate: rate(won.length, closed.length) }, velocity: { average_days: won.length ? Math.round((won.reduce((n, d) => n + (+new Date(d.closed_at) - +new Date(d.created_at)) / 864e5, 0) / won.length) * 10) / 10 : null }, task_completion: { due: due.length, completed: done.length, rate: rate(done.length, due.length) } },
         waiting: changes.filter((c) => c.status === 'pending').length };
     },
+    check: (p) => { const rows = toCheck().filter((r) => !p.object || r.object === p.object), off = p.offset ?? 0; return { days: settings.check_days, total: rows.length, offset: off, rows: rows.slice(off, off + Math.min(p.limit ?? 50, 200)) }; },
     duplicates: () => ['contact', 'company'].flatMap((o) => live(TBL[o]).flatMap((a, i, xs) => xs.slice(i + 1).flatMap((b) => {
       const why = matches(o, a).filter((m) => m.id === b.id).map((m) => `same ${m.same}`); return why.length ? [{ object: o, a: brief(o, a.id), b: brief(o, b.id), why: why.join(', ') }] : [];
     }))),
@@ -858,6 +891,7 @@ export function createEngine(ownerId: string) {
       if (p.key === 'currency' && !/^[A-Z]{3}$/.test(p.value)) fail('bad_value: use a three-letter currency');
       if (p.key === 'bulk_limit' && !(Number.isInteger(p.value) && p.value >= 0 && p.value <= 1000)) fail('bad_value: use a whole number from 0 to 1000');
       if (p.key === 'names' && Object.entries(p.value as Json).some(([k, v]) => !TBL[k] || ![v.one, v.many].every((x) => x?.trim() && x.length <= 30))) fail('bad_value: give each kind a name for one and for many, up to 30 letters');
+      if (p.key === 'check_days' && !(Number.isInteger(p.value) && p.value >= 1 && p.value <= 3650)) fail('bad_value: use a whole number of days from 1 to 3650');
       settings[p.key] = p.value; return { [p.key]: p.value };
     },
   };

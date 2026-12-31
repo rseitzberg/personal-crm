@@ -13,7 +13,7 @@ const toast = (page: Page, t: string) => expect(page.locator('.toasts')).toConta
 const openContact = async (page: Page, name: string) => { await go(page, '/contacts'); await page.getByRole('link', { name, exact: true }).click(); await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible(); };
 
 test('no screen is wider than the window', async ({ page }) => {
-  for (const h of ['/', '/contacts', '/companies', '/deals', '/deals?as=table', '/tasks', '/review', '/segments', '/emails', '/emails/templates', '/meetings', '/meetings/pages', '/book/short-call', '/workflows', '/import', '/more', '/settings/fields', '/settings/pipelines', '/settings/bots', '/settings/general']) {
+  for (const h of ['/', '/contacts', '/companies', '/deals', '/deals?as=table', '/tasks', '/review', '/check', '/segments', '/emails', '/emails/templates', '/meetings', '/meetings/pages', '/book/short-call', '/workflows', '/import', '/more', '/settings/fields', '/settings/pipelines', '/settings/bots', '/settings/general']) {
     await go(page, h); await expect(page.locator('main h1')).toBeVisible(); await page.waitForTimeout(150);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), h).toBeLessThanOrEqual(0);
   }
@@ -220,4 +220,15 @@ test('emails: from a template, preview, approve, mark as sent', async ({ page })
   await expect(page.getByRole('link', { name: 'Open in mail app' })).toHaveAttribute('href', 'mailto:priya%40northfield.example?subject=Prices%20for%20Northfield%20School%20District&body=Hi%20Priya%2C%20here%20they%20are.');
   await page.getByRole('button', { name: 'I sent it' }).click(); await expect(page.getByRole('heading', { name: /Prices for/ })).toContainText('Finished');
   await page.getByRole('link', { name: 'Priya Lindqvist' }).click(); await expect(page.locator('.mid')).toContainText('Prices for Northfield School District');
+});
+
+test('details to check: home says so, "still right" takes one off the list, and undo puts it back', async ({ page }) => {
+  await page.getByRole('link', { name: '3 records have details to check' }).click();
+  const rows = page.locator('main .cards > li'); await expect(rows).toHaveCount(3);
+  await expect(rows.filter({ hasText: 'Lily Whitcombe' })).toContainText('No email or phone'); await expect(rows.filter({ hasText: 'Grace Holloway' })).toContainText('Last confirmed');
+  await page.getByRole('button', { name: 'Still right: Grace Holloway' }).click(); await expect(rows).toHaveCount(2);
+  await page.locator('.toast', { hasText: 'Marked as right' }).getByRole('button', { name: 'Undo' }).click(); await expect(rows).toHaveCount(3);
+  await page.getByRole('link', { name: 'Cedar & Finch Studio', exact: true }).click(); await expect(page.locator('.record .left')).toContainText('Details last confirmed');
+  await page.getByRole('button', { name: 'Still right' }).click(); await toast(page, 'Marked as right'); await go(page, '/check'); await expect(rows).toHaveCount(2);
+  await go(page, '/settings/general'); await page.getByLabel('Ask me to check details after this many days').fill('3650'); await page.getByLabel('Currency for new amounts').click(); await toast(page, 'Saved');
 });

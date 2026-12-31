@@ -3,7 +3,7 @@
 Address: `<API_URL>/functions/v1/crm`. Every request needs `Authorization: Bearer <bot key>`. The owner makes and turns off keys in Settings, Bots. A key can be read-only. It reaches nothing but this address.
 
 - **MCP:** `POST /mcp`. `tools/list` describes every tool. Start with `crm_schema`.
-- **Plain JSON:** `POST /v1/<action>` with a JSON body, or `GET /v1/<action>?...`. Actions: `schema`, `submit`, `status`, `withdraw`, `search`, `list`, `record`, `timeline`, `events`, `dashboard`, `report`, `board`, `duplicates`, `import`, `segments`, `segments/preview`, `workflows`, `workflows/estimate`, `templates`, `emails`, `emails/preview`, `booking-pages`, `free-times`, `handoffs`, `feedback`.
+- **Plain JSON:** `POST /v1/<action>` with a JSON body, or `GET /v1/<action>?...`. Actions: `schema`, `submit`, `status`, `withdraw`, `search`, `list`, `record`, `timeline`, `events`, `dashboard`, `check`, `report`, `board`, `duplicates`, `import`, `segments`, `segments/preview`, `workflows`, `workflows/estimate`, `templates`, `emails`, `emails/preview`, `booking-pages`, `free-times`, `handoffs`, `feedback`.
 
 ## What saves at once and what waits
 
@@ -125,6 +125,12 @@ A meeting is a task with `"task_type": "meeting"`: `due_at` is the start, `minut
 - `{"op": "set_date", "contact": id, "what": "Wedding anniversary", "on": "2012-06-14"}` keeps a date that matters. It comes back every year unless `"yearly": false`. There is one date per name, so sending it again replaces it. `remove_date` removes it. `record` answers with `dates`. The birthday is a field, not one of these.
 - `{"op": "create_pipeline", "name": "Home projects", "sales": false, "item": "Project"}` makes a pipeline for something that is not sales. Its end stages are Done and Dropped, and it stays out of `pipeline_value`, `conversion` and `velocity` unless you ask for that pipeline. `dashboard` counts it under `other_pipelines`. `update_pipeline` can change both. What is in it is still a `deal` here.
 - The contact field `keep_in_touch_days` is how often the owner wants to be in touch. `dashboard` answers with `touch`: who is due, and `birthdays` and other `dates` in the next two weeks. A call, email, meeting, text, social media message or finished call, email or meeting task counts as being in touch. A note does not.
+
+## Details that go out of date
+
+- `check` (MCP: `crm_check`) lists the people and companies to look at, with `total` and `days`. Each row has `why`: `unreachable` (no email or phone, or for a company no phone or website) or `old` (not confirmed for `days`, a setting of the owner's). `object` narrows it to `contact` or `company`; `limit` and `offset` page through it. `dashboard` answers with `check_total`.
+- Fix what changed with `update`. A new email, phone or address counts as confirmed.
+- `{"op": "confirm", "object": "contact", "id": id}` says the details are still right. Confirm only what you have checked, and say where in `reason`. `at` says when, if it was not just now.
 
 ## Listening
 

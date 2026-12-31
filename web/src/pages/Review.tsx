@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { type Json, type Obj, type Op, decide, undo } from '../api';
-import { type Field, OBJ, hrefOf, low, show, useRead, when } from '../lib';
+import { type Field, OBJ, day, hrefOf, low, show, useRead, when } from '../lib';
 import { Preview } from './Emails';
 import { StepList, triggerText } from './Workflows';
 import { Totals } from './Import';
@@ -17,9 +17,11 @@ function Row({ r }: { r: Json }) {
   const name = r.title ?? a.title ?? a.name ?? a.label ?? ([a.first_name, a.last_name].filter(Boolean).join(' ') || a.email || a.subject || a.kind || '');
   const verb = !r.before ? 'Add' : !r.after ? 'Remove' : a.merged_into && !b.merged_into ? 'Merge away' : a.archived_at && !b.archived_at ? 'Archive' : !a.archived_at && b.archived_at ? 'Bring back' : 'Change';
   const say = (k: string, v: any) => { const f = obj && schema.fields[obj].find((x: Field) => x.key === k); return v == null || v === '' || (Array.isArray(v) && !v.length) ? '' : f ? show(f, v, schema) || (f.type === 'record' ? 'linked' : String(v)) : typeof v === 'object' ? JSON.stringify(v) : String(v); };
-  const keys = ['Remove', 'Archive', 'Merge away'].includes(verb) || r.tbl === 'links' ? [] : [...new Set([...Object.keys(b), ...Object.keys(a)])].filter((k) => !HIDE.has(k) && (r.before || !['name', 'title', 'first_name', 'last_name', 'label'].includes(k)) && JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null) && (say(k, a[k]) || say(k, b[k])));
+  // when details were last confirmed only needs saying when that is all that changed
+  const keys = ['Remove', 'Archive', 'Merge away'].includes(verb) || r.tbl === 'links' ? [] : [...new Set([...Object.keys(b), ...Object.keys(a)])].filter((k) => !HIDE.has(k) && k !== 'confirmed_at' && (r.before || !['name', 'title', 'first_name', 'last_name', 'label'].includes(k)) && JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null) && (say(k, a[k]) || say(k, b[k])));
   return (
     <li><b>{verb} {obj ? low(obj) : WORD[r.tbl] ?? 'record'}</b> {obj && r.before ? <a href={hrefOf(obj, r.id)}>{name}</a> : name}
+      {!keys.length && verb === 'Change' && a.confirmed_at !== b.confirmed_at && <>: details confirmed {day(a.confirmed_at)}</>}
       {keys.length > 0 && <dl className="diff">{keys.map((k) => <div key={k}><dt>{(obj && schema.fields[obj].find((f) => f.key === k)?.label) ?? k.replaceAll('_', ' ')}</dt><dd>{r.before && <><del>{say(k, b[k]) || 'empty'}</del> </>}<ins>{say(k, a[k]) || 'empty'}</ins></dd></div>)}</dl>}
       {r.tbl === 'workflows' && verb !== 'Archive' && <><p>{triggerText(a, schema)}{a.again ? ', every time' : ''}.</p><StepList steps={a.steps} object={a.object} /></>}</li>);
 }

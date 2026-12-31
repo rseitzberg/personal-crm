@@ -1,7 +1,7 @@
 import { Star, X } from 'lucide-react';
 import { useState } from 'react';
 import type { Json, Obj, Op } from '../api';
-import { type Field, dealField, day, MANY, NAME, PLURAL, go, hrefOf, money, useRead } from '../lib';
+import { type Field, dealField, day, MANY, NAME, PLURAL, go, hrefOf, money, useRead, when } from '../lib';
 import { CreatePanel, Empty, FieldRow, Input, Panel, Problem, RecordPicker, Value, outgoing, useApp } from '../ui';
 import { EmailPanel } from './Emails';
 import { TaskRow } from './Tasks';
@@ -33,6 +33,8 @@ export function RecordPage({ object, id }: { object: Obj; id: string }) {
             <button onClick={() => setDoing('note')}>Add note</button><button onClick={() => setDoing('task')}>Add task</button><button onClick={() => setDoing('plan')}>Plan meeting</button>
             <button onClick={() => setDoing('call')}>Log call</button><button onClick={() => setDoing('message')}>Log message</button><button onClick={() => setDoing('email')}>Log email</button><button onClick={() => setDoing('meeting')}>Log meeting</button>
           </div>
+          {(object === 'contact' || object === 'company') && !r.archived_at && <p className="actions"><small>{r.confirmed_at ? `Details last confirmed ${when(r.confirmed_at)}` : 'Details not confirmed yet'}</small>
+            <button className="link" onClick={() => void save([{ op: 'confirm', object, id: rid }], 'Marked as right')}>Still right</button></p>}
           <dl className="props">{fields.map((f) => <Prop key={f.key} f={f} object={object} r={r} />)}</dl>
           <div className="actions">
             <button aria-expanded={full} onClick={() => setFull(!full)}>{full ? 'Hide empty fields' : 'Show empty fields'}</button>

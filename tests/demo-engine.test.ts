@@ -32,6 +32,31 @@ async function story(call: Call) {
   return JSON.parse(JSON.stringify(seen));
 }
 
+async function checking(call: Call) {
+  const seen: any[] = [], write = (ops: object[]) => call('write', { ops, meta: {} }), read = (action: string, args: object = {}) => call('read', { action, args });
+  const add = async (object: string, values: object) => (await write([{ op: 'create', object, values }])).results[0].id;
+  // sorted here: records added in the same instant tie on time in the demo, not in the database
+  const list = async () => (await read('check')).rows.map((r: any) => [r.object, r.title, r.why, !!r.confirmed_at]).sort(), at = async (id: string) => !!(await read('record', { object: 'contact', id })).record.confirmed_at;
+  const ada = await add('contact', { first_name: 'Ada', email: 'ada@x.example' }), bo = await add('contact', { first_name: 'Bo' }); await add('company', { name: 'Acme' }); seen.push(await list());
+  const ok = await write([{ op: 'confirm', object: 'contact', id: bo }]); seen.push(await list(), (await read('dashboard')).check_total);
+  await call('undo', { id: ok.review_id }); seen.push(await list());
+  const phone = await write([{ op: 'update', object: 'contact', id: ada, values: { phone: '312 555 0101' } }]); seen.push(await at(ada));
+  await write([{ op: 'update', object: 'contact', id: ada, values: { address: '1 Elm St' } }, { op: 'confirm', object: 'contact', id: ada }]);
+  await call('undo', { id: phone.review_id }); seen.push(await at(ada));
+  await write([{ op: 'update', object: 'contact', id: ada, values: { email: null } }]); seen.push(await at(ada), await list());
+  await write([{ op: 'confirm', object: 'contact', id: bo, at: new Date(Date.now() - 500 * 864e5).toISOString() }]); seen.push(await list());
+  const dup = await add('contact', { first_name: 'Bo', phone: '312 555 0103' }); await write([{ op: 'merge', object: 'contact', keep: bo, lose: dup }]); seen.push(await list());
+  for (const bad of [{ op: 'confirm', object: 'deal', id: ada }, { op: 'confirm', object: 'contact', id: ada, at: 'soon' }, { op: 'confirm', object: 'contact', id: ada, at: new Date(Date.now() + 864e5).toISOString() }])
+    seen.push(await write([bad]).then(() => 'let in', (e: Error) => e.message.replace(/^step \d+: /, '').split(':')[0]));
+  return JSON.parse(JSON.stringify(seen));
+}
+
+test('the list of details to check answers as the database does', async () => {
+  const crm = await freshCrm(), demo = createEngine(OWNER);
+  const real: Call = async (fn, a: any) => (fn === 'read' ? crm.read(a.action, a.args) : fn === 'write' ? crm.write(a.ops, a.meta) : crm.undo(a.id));
+  expect(await checking(async (fn, a) => demo.call(fn, a))).toEqual(await checking(real));
+}, 60_000);
+
 test('import and segments answer as the database does', async () => {
   const crm = await freshCrm(), demo = createEngine(OWNER);
   const real: Call = async (fn, a: any) => (fn === 'read' ? crm.read(a.action, a.args) : fn === 'write' ? crm.write(a.ops, a.meta) : crm.undo(a.id));

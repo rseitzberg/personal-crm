@@ -110,6 +110,7 @@ function General() {
   return (
     <section>
       <FieldRow field={{ label: 'Time zone' }}>{(i) => <><input id={i} list="tz" defaultValue={schema.timezone} onBlur={set('timezone', schema.timezone)} /><datalist id="tz">{Intl.supportedValuesOf('timeZone').map((z) => <option key={z} value={z} />)}</datalist></>}</FieldRow>
+      <FieldRow field={{ label: 'Ask me to check details after this many days' }}>{(i) => <input id={i} className="tiny" type="number" min={1} max={3650} key={schema.check_days} defaultValue={schema.check_days} onBlur={(e) => Number(e.target.value) !== schema.check_days && void attempt(manage('set', { key: 'check_days', value: Number(e.target.value) }), 'Saved').then((r) => { if (!r) e.target.value = String(schema.check_days); })} />}</FieldRow>
       <FieldRow field={{ label: 'Currency for new amounts' }}>{(i) => <input id={i} maxLength={3} defaultValue={schema.currency} onBlur={set('currency', schema.currency)} />}</FieldRow>
     </section>
   );
