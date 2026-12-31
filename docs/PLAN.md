@@ -1,9 +1,10 @@
 # Plan
 
-Updated 2026-12-27. The full plan with later phases lives in the owner's plan document; this is the part that steers the code.
+Updated 2026-12-31. The full plan with later phases lives in the owner's plan document; this is the part that steers the code.
 
 ## Decisions
 
+- **The live version waits; features come first** (2026-12-31). No paid database and no hosting work for now. The demo looks good enough for the moment, so the next work is more of the features list.
 - The name is **Quorumplane CRM** (2026-12-27). Quorumplane manages the bots, and apps like this one are built to pair with it. Only the name people see changed: the repository, Workers, schemas, settings and address keep theirs.
 - Built from scratch in our own code, under the Unlicense. It replaces the version on Atomic CRM (pull request 1).
 - For one person first. More users and sign-ups come after the core works.
@@ -21,6 +22,7 @@ Updated 2026-12-27. The full plan with later phases lives in the owner's plan do
 
 ## Where we differ from the spec, and why
 
+- **Details to check** (our choice of rules). A person or company is on the list when their details were not confirmed for 365 days (a setting), or when there is no way to reach them: no email or phone, or for a company no phone or website. "Still right" confirms them, and so does writing down a new email, phone or address. A merge does not. A bot may confirm what it has checked; like its other detail changes, that is logged and can be undone.
 - **Email does not have to be unique.** Families share addresses, and many contacts have none. Records have their own id; a matching email or phone gives a warning, and bots update the match instead of adding a second one.
 - **Deleting is archiving.** It can be undone. An id that was merged away leads to the record it became.
 - **An import takes at most 2,000 rows.** It is one change, so it can be checked, approved and undone as one, and it must finish in the 30 seconds a shared database allows.
@@ -35,9 +37,11 @@ Updated 2026-12-27. The full plan with later phases lives in the owner's plan do
 
 ## Done
 
-Spec sections 2 to 5, workflows (section 7, except sending and webhooks), and the bot connection from section 1: records, custom fields, links with a primary, permanent timeline, tables with filters and saved views, record pages, tasks, deals board, dashboard with reports, import from CSV with column matching and a check before saving, segments (fixed and self-updating), review with edit, approve, reject and undo, settings, sign-in with a password and security keys (tested with virtual keys, not yet on a hosted project), one Activity page with everything that happened with everyone (calls, texts, social media messages, emails, notes, meetings, finished tasks), news on Home about everything bots saved (look, undo, send back), a guard that stops a bot stuck in a loop, workflows with triggers, waits, branches and hand-offs to a bot, changeable names, and email templates and drafts (section 6) to one person or many, with a preview for each person and the owner's approval. The owner sends them from their own mail app. Meetings and booking pages work too (also section 6, except calendar sync and reminders). For the personal side: how people are related, birthdays, and how often to be in touch, shown on Home.
+Spec sections 2 to 5, workflows (section 7, except sending and webhooks), and the bot connection from section 1: records, custom fields, links with a primary, permanent timeline, tables with filters and saved views, record pages, tasks, deals board, dashboard with reports, import from CSV with column matching and a check before saving, segments (fixed and self-updating), review with edit, approve, reject and undo, settings, sign-in with a password and security keys (tested with virtual keys, not yet on a hosted project), one Activity page with everything that happened with everyone (calls, texts, social media messages, emails, notes, meetings, finished tasks), news on Home about everything bots saved (look, undo, send back), a guard that stops a bot stuck in a loop, workflows with triggers, waits, branches and hand-offs to a bot, changeable names, and email templates and drafts (section 6) to one person or many, with a preview for each person and the owner's approval. The owner sends them from their own mail app. Meetings and booking pages work too (also section 6, except calendar sync and reminders). For the personal side: how people are related, birthdays, and how often to be in touch, shown on Home. A list of details to check, with "Still right" on it and on each record, which bots can read too.
 
 ## Next
+
+Proposed while the live version waits: saving contacts to CSV and vCard and importing vCard files, then pinned favorites. After that, or when the owner says:
 
 1. Hosting, backups and restore, then a read-only Google Contacts copy, then sync both ways. **Needs the owner:** which hosting, any cost, and a Google Cloud project once there is an address.
 2. Sending email from the CRM, scheduled sending, sequences and tracking, then email and calendar sync. **Needs the owner:** which sending service, and its cost.

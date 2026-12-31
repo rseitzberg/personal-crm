@@ -31,6 +31,8 @@ export const family: Op[] = [
   { op: 'set_date', contact: '$dev', what: 'First day at the new job', on: date(8), yearly: false }, { op: 'set_date', contact: '$rosa', what: 'Moved into the new house', on: born(2020, 60) },
   { op: 'create', object: 'deal', ref: 'beds', values: { name: 'Raised garden beds', pipeline_id: 'Home projects', stage_id: 'Getting quotes', close_date: date(75) } }, { op: 'link', a: { object: 'deal', id: '$beds' }, b: { object: 'contact', id: '$rosa' } },
   { op: 'create', object: 'deal', ref: 'attic', values: { name: 'Insulate the attic', pipeline_id: 'Home projects', stage_id: 'Under way', close_date: date(20) } }, { op: 'create', object: 'deal', values: { name: 'Repaint the hallway', pipeline_id: 'Home projects', stage_id: 'Idea' } },
+  // checked long ago, so that there are details to look at
+  { op: 'confirm', object: 'contact', id: '$grace', at: day(-420) },
   talk('rosa', 'call', 12, 'She is planning the garden for spring and wants help with the raised beds.'), talk('dev', 'meeting', 48, 'Dinner downtown. He starts a new job after the holidays.'),
   talk('grace', 'call', 130, 'The lease runs until June. She will send the new terms.'), talk('omar', 'call', 9, 'Talked about the fishing trip.'),
   message('MAYA', null, 'in', day(-1, 9), 'Can you come by at 8 instead of 9 on Thursday?'), message('MAYA', null, 'out', day(-1, 10), 'Yes, 8 works. See you at the side door.'),
@@ -54,6 +56,7 @@ export const records: Op[] = [
   person('ana', 'Ana', 'Whitcombe', { phone: '+1 414 555 0159', lifecycle_stage: 'personal', birthday: '1988-03-14' }),
   person('ben', 'Ben', 'Whitcombe', { phone: '+1 414 555 0159', lifecycle_stage: 'personal' }),
   person('sofia', 'Sofia', 'Marek', { email: 'sofia.marek@mail.example', lifecycle_stage: 'subscriber' }),
+  { op: 'confirm', object: 'company', id: '$cedar', at: day(-500) },
   link('contact', 'maya', 'company', 'harbor'), link('contact', 'luis', 'company', 'lakeside'),
   link('contact', 'priya', 'company', 'north'), link('contact', 'tom', 'company', 'cedar'),
   { op: 'create', object: 'deal', ref: 'd1', values: { name: 'Boiler replacement', amount: 48000, stage_id: 'Proposal sent', close_date: date(9), deal_type: 'existing_business' } },
