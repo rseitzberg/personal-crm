@@ -101,8 +101,8 @@ test('search everything', async ({ page }) => {
 const csv = (name: string, text: string) => ({ name, mimeType: 'text/csv', buffer: Buffer.from(text) });
 test('import a file: match, check first, save as a segment, undo', async ({ page }) => {
   await go(page, '/import');
-  await page.getByLabel('Choose a CSV file').setInputFiles(csv('people.xlsx', 'x')); await expect(page.getByRole('alert')).toContainText('choose Download or Save as');
-  await page.getByLabel('Choose a CSV file').setInputFiles(csv('Trade show.csv', 'Name,Email,Company,Badge,Birthday\r\n"Vance, Nora",nora@vance.example,Vance Tools,A1,soon\r\nMaya Okafor,maya@harborpoint.example,,B2,\r\n'));
+  await page.getByLabel('Choose a CSV or contact card file').setInputFiles(csv('people.xlsx', 'x')); await expect(page.getByRole('alert')).toContainText('choose Download or Save as');
+  await page.getByLabel('Choose a CSV or contact card file').setInputFiles(csv('Trade show.csv', 'Name,Email,Company,Badge,Birthday\r\n"Vance, Nora",nora@vance.example,Vance Tools,A1,soon\r\nMaya Okafor,maya@harborpoint.example,,B2,\r\n'));
   await expect(page.getByLabel('Email goes to')).toHaveValue('contact.email'); await expect(page.getByLabel('Badge goes to')).toHaveValue('');
   await page.getByLabel('Badge goes to').selectOption({ label: 'Add “Badge” to contacts' }); await expect(page.getByLabel('Badge goes to')).toHaveValue('contact.badge');
   await page.getByLabel('Also save them as a segment').check(); await page.getByRole('button', { name: 'Check first' }).click();
@@ -112,6 +112,34 @@ test('import a file: match, check first, save as a segment, undo', async ({ page
   await page.getByRole('link', { name: 'Open the segment' }).click(); await expect(page.getByRole('heading', { name: 'Trade show', level: 1 })).toBeVisible(); await expect(page.locator('tbody tr')).toHaveCount(2);
   await go(page, '/import'); await page.getByRole('button', { name: 'Undo this import' }).click(); await toast(page, 'Import undone'); await expect(page.getByText('undone', { exact: true })).toBeVisible();
   await go(page, '/contacts'); await page.getByRole('searchbox').last().fill('nora'); await expect(page.locator('tbody tr')).toHaveCount(0);
+});
+
+test('save a filtered list to a file, and import contact cards', async ({ page }) => {
+  await go(page, '/contacts'); await page.getByLabel('Search contacts').fill('whitcombe'); await expect(page.locator('.grid tbody tr')).toHaveCount(4);
+  const saved = async (button: RegExp) => {
+    await page.getByRole('button', { name: 'Save to file' }).click(); await expect(page.getByRole('dialog')).toContainText('All 4 contacts in this list');
+    const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: button }).click()]);
+    const chunks: Buffer[] = []; for await (const c of await file.createReadStream()) chunks.push(c as Buffer);
+    return { name: file.suggestedFilename(), text: Buffer.concat(chunks).toString('utf8') };
+  };
+  const table = await saved(/^CSV/); expect(table.name).toBe('Contacts.csv');
+  expect(table.text).toContain('First name,Last name,Email,Phone,Company,Job title'); expect(table.text.trim().split('\r\n')).toHaveLength(5);
+  const cards = await saved(/^Contact cards/); expect(cards.name).toBe('Contacts.vcf');
+  expect(cards.text.match(/BEGIN:VCARD/g)).toHaveLength(4); expect(cards.text).toContain('Whitcombe');
+  // ticked rows only, even after the search has moved on
+  await page.locator('.grid tbody input[type=checkbox]').first().check(); await page.getByLabel('Search contacts').fill('');
+  await page.getByRole('button', { name: 'Save to file' }).click(); await expect(page.getByRole('dialog')).toContainText('The 1 you ticked');
+  const [one] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /^Contact cards/ }).click()]);
+  expect(one.suggestedFilename()).toBe('Contacts.vcf');
+
+  await go(page, '/import');
+  const vcf = ['BEGIN:VCARD', 'VERSION:3.0', 'N:Vance;Nora;;;', 'FN:Nora Vance', 'TEL;TYPE=CELL:312 555 0177', 'EMAIL:nora@vance.example', 'ORG:Vance Tools', 'END:VCARD'].join('\r\n');
+  await page.getByLabel('Choose a CSV or contact card file').setInputFiles({ name: 'Nora.vcf', mimeType: 'text/vcard', buffer: Buffer.from(vcf) });
+  await expect(page.getByText('1 card in Nora.')).toBeVisible(); await expect(page.getByLabel('Phone goes to')).toHaveValue('contact.phone');
+  await page.getByRole('button', { name: 'Check first' }).click(); await expect(page.locator('.totals')).toContainText('1 new contacts');
+  await page.getByRole('button', { name: 'Import', exact: true }).click(); await expect(page.getByRole('heading', { name: 'Nora is in' })).toBeVisible();
+  await page.getByRole('button', { name: 'Undo this import' }).click(); await toast(page, 'Import undone');
+  await go(page, '/contacts'); await page.getByLabel('Search contacts').fill('vance'); await expect(page.getByText('Nothing matches.')).toBeVisible();
 });
 
 test('segments: one that updates itself and one filled by hand', async ({ page }) => {
