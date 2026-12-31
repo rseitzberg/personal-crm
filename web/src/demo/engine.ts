@@ -52,9 +52,12 @@ export function createEngine(ownerId: string) {
   // ------------------------------------------------------------ details that go out of date: 20261231000000_check_details.sql
   const REACH: Record<string, string[]> = { contacts: ['email', 'phone', 'more_emails', 'more_phones', 'address'], companies: ['phone', 'domain', 'website', 'address'] };
   const reachable = (tbl: string, r: Json): boolean => (tbl === 'contacts' ? !!(r.email || r.phone || r.more_emails?.length || r.more_phones?.length) : !!(r.phone || r.domain || r.website));
+  // The database stamps to the microsecond. Here two saves can share a millisecond, and an undo tells confirmations
+  // apart by their time, so a new one is always later than the one before it.
+  const nowAfter = (last?: string | null) => new Date(Math.max(Date.now(), last ? Date.parse(last) + 1 : 0)).toISOString();
   function confirmedByEdit(tbl: string, b: Json, a: Json) {
     if (undoing || !REACH[tbl] || !same(a.confirmed_at, b.confirmed_at) || !REACH[tbl].some((k) => !same(a[k], b[k]))) return;
-    if (reachable(tbl, a)) a.confirmed_at = now(); else if (reachable(tbl, b)) a.confirmed_at = null;
+    if (reachable(tbl, a)) a.confirmed_at = nowAfter(b.confirmed_at); else if (reachable(tbl, b)) a.confirmed_at = null;
   }
   function toCheck(): Json[] {
     const before = new Date(Date.now() - settings.check_days * 864e5).toISOString();
@@ -67,7 +70,7 @@ export function createEngine(ownerId: string) {
     const id = liveId(o, ref(op.id)), r = db[TBL[o]].get(id)!, seen = op.at ? new Date(op.at) : new Date();
     if (Number.isNaN(+seen)) fail('bad_value: "at" is not a time'); if (+seen > Date.now() + 3e5) fail('bad_value: "at" cannot be in the future');
     if (r.archived_at) fail(`not_found: that ${o} is archived`);
-    const at = new Date(Math.min(+seen, Date.now())).toISOString();
+    const at = op.at ? new Date(Math.min(+seen, Date.now())).toISOString() : nowAfter(r.confirmed_at);
     put(TBL[o], { ...r, confirmed_at: r.confirmed_at > at ? r.confirmed_at : at });
     return { object: o, id };
   }

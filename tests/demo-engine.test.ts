@@ -1,5 +1,5 @@
 // The demo's stand-in must give the same answers as the database, or the demo misleads.
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { createEngine } from '../web/src/demo/engine';
 import { OWNER, freshCrm } from './db';
 
@@ -56,6 +56,19 @@ test('the list of details to check answers as the database does', async () => {
   const real: Call = async (fn, a: any) => (fn === 'read' ? crm.read(a.action, a.args) : fn === 'write' ? crm.write(a.ops, a.meta) : crm.undo(a.id));
   expect(await checking(async (fn, a) => demo.call(fn, a))).toEqual(await checking(real));
 }, 60_000);
+
+// the database stamps to the microsecond, the demo to the millisecond, so two saves can share one there
+test('in the demo, a later confirmation stands even when both land in the same instant', () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    const demo = createEngine(OWNER), write = (ops: object[]) => demo.call('write', { ops, meta: {} }) as any;
+    const id = write([{ op: 'create', object: 'contact', values: { first_name: 'Ada' } }]).results[0].id;
+    const phone = write([{ op: 'update', object: 'contact', id, values: { phone: '312 555 0101' } }]);
+    write([{ op: 'confirm', object: 'contact', id }]);
+    demo.call('undo', { id: phone.review_id });
+    expect((demo.call('read', { action: 'record', args: { object: 'contact', id } }) as any).record.confirmed_at).toBeTruthy();
+  } finally { vi.useRealTimers(); }
+});
 
 test('import and segments answer as the database does', async () => {
   const crm = await freshCrm(), demo = createEngine(OWNER);
